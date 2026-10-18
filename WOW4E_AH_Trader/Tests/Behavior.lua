@@ -242,6 +242,9 @@ test("all dialogs and recipe detail work with >3 reagents", function()
     for i = 1, 6 do table.insert(recipe.reagents, { itemID = 600 + i, quantity = 2, name = "Zutat " .. i }) end
     AHT.UI:ShowBuyDialog(recipe); equal(#AHT.UI.buyDialog.rows, 6)
     AHT.UI:ShowSettings(); AHT.UI:ShowFilters(); AHT.UI:ShowHistory({ itemID = 100, name = "Test" }); AHT.UI:ShowLists()
+    local history = AHT.UI.dialogs.history
+    assert(history.yAxisLabels and history.yAxisLabels[1] and history.yAxisLabels[1]:IsShown())
+    assert(history.referenceLines and history.referenceLines[1] and history.referenceLines[1]:IsShown())
     AHT.UI:ShowItemPurchase({ itemID = 100, name = "Test" })
     AHT.UI:CreateAHRecipePanel(); AHT.UI.ahRecipePanel:Show(); TEST.Click(AHT.UI.ahRecipePanel.close); assert(AHT.UI.frame:IsShown())
     for _, window in pairs(AHT.UI.dialogs) do equal(window.ahtOpaqueBackground.color[1], 0); equal(window.ahtOpaqueBackground.color[4], 1) end

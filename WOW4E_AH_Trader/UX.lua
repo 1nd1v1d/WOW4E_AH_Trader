@@ -476,6 +476,45 @@ function UI:ShowSettings()
     frame:Show()
 end
 
+local function HistoryAxisTicks(minimum, maximum)
+    if not minimum or not maximum then return {}, 0, 1 end
+
+    local lower, upper = minimum, maximum
+    if upper <= lower then
+        local padding = math.max(1, math.floor(math.max(1, upper) * 0.1))
+        lower = math.max(0, lower - padding)
+        upper = upper + padding
+    end
+
+    local span = upper - lower
+    local roughStep = span / 4
+    local magnitude = 10 ^ math.floor(math.log(roughStep) / math.log(10))
+    local normalized = roughStep / magnitude
+    local step
+    if normalized <= 1 then
+        step = magnitude
+    elseif normalized <= 2 then
+        step = 2 * magnitude
+    elseif normalized <= 5 then
+        step = 5 * magnitude
+    else
+        step = 10 * magnitude
+    end
+    step = math.max(1, step)
+
+    lower = math.floor(lower / step) * step
+    upper = math.ceil(upper / step) * step
+    if upper <= lower then upper = lower + step end
+
+    local values = {}
+    local value = lower
+    while value <= upper + step * 0.001 and #values < 7 do
+        table.insert(values, value)
+        value = value + step
+    end
+    return values, lower, upper
+end
+
 function UI:ShowHistory(result, days)
     local item = result.output or result
     days = days or 30
@@ -499,13 +538,44 @@ function UI:ShowHistory(result, days)
     frame.graph:SetSize(580, 220)
     frame.bars = frame.bars or {}
     frame.barButtons = frame.barButtons or {}
+    frame.referenceLines = frame.referenceLines or {}
+    frame.yAxisLabels = frame.yAxisLabels or {}
     for _, bar in ipairs(frame.bars) do bar:Hide() end
     for _, button in ipairs(frame.barButtons) do button:Hide() end
+    for _, line in ipairs(frame.referenceLines) do line:Hide() end
+    for _, label in ipairs(frame.yAxisLabels) do label:Hide() end
     local minimum, maximum = math.huge, 0
     for _, point in ipairs(points) do minimum = math.min(minimum, point.p); maximum = math.max(maximum, point.p) end
     frame.axis = frame.axis or Text(frame, "", 650)
     frame.axis:SetPoint("TOPLEFT", 16, -91)
     frame.axis:SetText(#points > 0 and ("Min " .. Money(minimum) .. "  /  Max " .. Money(maximum) .. "  |  Tagespreise, zeitlich gewichtet im Ø") or "Noch keine eigenen Tagesdaten. Cachepreise erzeugen keinen Verlauf.")
+    local tickValues, scaleMinimum, scaleMaximum = HistoryAxisTicks(#points > 0 and minimum or nil, #points > 0 and maximum or nil)
+    local scaleSpan = math.max(1, scaleMaximum - scaleMinimum)
+    local plotWidth, plotHeight = 570, 200
+    for i, value in ipairs(tickValues) do
+        local y = (value - scaleMinimum) / scaleSpan * plotHeight
+        local label = frame.yAxisLabels[i] or Text(frame, "", 58)
+        frame.yAxisLabels[i] = label
+        label:ClearAllPoints()
+        label:SetPoint("RIGHT", frame.graph, "BOTTOMLEFT", -7, y)
+        label:SetWidth(58)
+        label:SetJustifyH("RIGHT")
+        label:SetJustifyV("MIDDLE")
+        label:SetText(AHT:FormatMoneyPlain(math.floor(value + 0.5)))
+        label:Show()
+
+        local line = frame.referenceLines[i] or frame.graph:CreateTexture(nil, "BACKGROUND")
+        frame.referenceLines[i] = line
+        line:ClearAllPoints()
+        line:SetPoint("BOTTOMLEFT", frame.graph, "BOTTOMLEFT", 0, y)
+        line:SetPoint("BOTTOMRIGHT", frame.graph, "BOTTOMRIGHT", -10, y)
+        line:SetHeight(1)
+        local isBoundary = i == 1 or i == #tickValues
+        local shade = isBoundary and 1 or 0.45
+        local alpha = isBoundary and 0.45 or 0.2
+        line:SetColorTexture(shade, shade, shade, alpha)
+        line:Show()
+    end
     local cutoff = AHT:Now() - days * 86400
     for i, point in ipairs(points) do
         local bar = frame.bars[i] or frame.graph:CreateTexture(nil, "ARTWORK")
@@ -534,9 +604,9 @@ function UI:ShowHistory(result, days)
             frame.barButtons[i] = button
         end
         bar:ClearAllPoints()
-        local x = math.max(0, (point.t - cutoff) / (days * 86400)) * 570
+        local x = math.max(0, (point.t - cutoff) / (days * 86400)) * plotWidth
         local barWidth = math.max(3, 500 / days)
-        local barHeight = 4 + (point.p - minimum) / math.max(1, maximum - minimum) * 200
+        local barHeight = 4 + (point.p - scaleMinimum) / scaleSpan * plotHeight
         bar:SetPoint("BOTTOMLEFT", x, 0)
         bar:SetSize(barWidth, barHeight)
         bar:SetColorTexture(0.85, 0.65, 0.20, 1)

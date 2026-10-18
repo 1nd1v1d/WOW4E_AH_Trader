@@ -21,6 +21,8 @@ function methods:Hide() local was = self.shown; self.shown = false; if was and s
 function methods:IsShown() return self.shown end
 function methods:SetText(value) self.text = tostring(value); if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end end
 function methods:GetText() return self.text or "" end
+function methods:SetChecked(value) self.checked = value end
+function methods:GetChecked() return self.checked end
 function methods:SetSize(w, h) self.width, self.height = w, h end
 function methods:SetWidth(w) self.width = w end
 function methods:SetHeight(h) self.height = h end
