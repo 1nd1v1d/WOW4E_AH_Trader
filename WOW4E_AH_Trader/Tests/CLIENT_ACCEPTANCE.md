@@ -1,4 +1,4 @@
-# 0.9.0-beta: Umsetzung und Client-Abnahme
+# 0.9.13-beta: Umsetzung und Client-Abnahme
 
 Alle P0/P1-Implementierungspunkte und die P2-Komfortfunktionen aus der Auctionator-Bewertung sind enthalten. Eigene Auktionen/Unterbietungsverwaltung waren dort ausdrücklich als späterer Ausbau vorgesehen; sie sind nicht Bestandteil dieses Releases. Kaufbestätigungen werden nicht umgangen.
 
@@ -10,7 +10,7 @@ Das ist keine Behauptung, dass Schutzregeln, Rendermethoden oder Datei-Schreibve
 
 ## Manuelle Abnahme im Forever-Client
 
-1. Spiel regulär beenden. Erst danach bei Bedarf SavedVariables und `.bak` zusätzlich sichern. Mit 0.9.0 vollständig neu starten, nicht nur `/reload`. Version und Ladephase unter Mehr → Diagnose prüfen.
+1. Spiel regulär beenden. Erst danach SavedVariables und `.bak` zusätzlich sichern. Release-Zielpfad `_forever_` und Accountzuordnung prüfen; Beta-Daten nicht mit vorhandenen Release-Daten vermischen. Mit 0.9.13 vollständig neu starten, nicht nur `/reload`. Version `0.9.13-beta`, Build `70755`, Interface `16001` und Ladephase unter Mehr → Diagnose prüfen.
 2. Notiere zwei konkrete Scanpreise, Rezeptanzahl und einen Auftrag. `/reload`, danach reguläres Beenden und vollständiger Neustart: identische Daten prüfen. Vorhandene Daten nicht mit „Neue Datenbank“ ersetzen. Die Migration startet beim Laden; sie liest keine beliebigen Dateien nach.
 3. UI bei zwei Skalen testen: lange Namen, Münzbeträge, alle schwarzen Hintergründe, Drag/Clamping, native Reiter, Escape nur für oberstes Fenster. Rezeptfenster bleibt unabhängig; Schließen bringt AHT zurück.
 4. Rezept mit sechs Zutaten und mehrfacher Ausgabe: Zielmenge fünf bei Ausgabe drei → zwei Vorgänge, sechs Ergebnisitems. Alle Zutaten und Stück-/Auftragswerte müssen zugänglich sein.
@@ -21,7 +21,12 @@ Das ist keine Behauptung, dass Schutzregeln, Rendermethoden oder Datei-Schreibve
 9. Ansichtswechsel/Neustart: Suche, Spaltenfilter, Sortierung, optionale Spalten und Auswahl soweit noch vorhanden behalten. Rechtsklick auf Überschrift öffnet den Filter; numerische Bedingungen löschen ist reversibel.
 10. Auctionator optional: Preisalter in Tagen, kein eigener Verlaufseintrag durch Cache, Export nur in `AHT: <Name>`. Nicht parallel handeln/scannen. Ereigniszuordnung bei gleichzeitig geöffneten Addons separat testen; gemeinsame globale Commodity-Ereignisse erlauben keine sichere Transaktionssperre fremder Addons.
 11. Replikat nur nach bewusstem Klick testen. API-Präsenz ist kein Nachweis der Forever-Kompatibilität. Ablehnung/Timeout → Browse-Fallback; Varianten, Cache-Ladezustand und Vollständigkeit müssen vor produktiver Nutzung geprüft werden.
-12. Getrennte Forever-Märkte mit verschiedenen Charakteren prüfen. Es wird nach Region und dem vom Client gemeldeten verbundenen Realm-Set getrennt; historische Daten unbekannter Herkunft bleiben entsprechend gekennzeichnet. Fraktions-/Realm-Sonderregeln sind nicht aus Retail abgeleitet.
+12. Getrennte Forever-Märkte mit verschiedenen Charakteren prüfen. Es wird nach dem vom Client gemeldeten verbundenen Realm-Set getrennt; wechselnde numerische Regionswerte erzeugen keinen neuen Pool. Historische Daten unbekannter Herkunft bleiben entsprechend gekennzeichnet. Fraktions-/Realm-Sonderregeln sind nicht aus Retail abgeleitet.
+13. Ein ungecachtes Item suchen. Vor verfügbaren Itemdaten kein falscher leerer Erfolg. Bei dauerhaft fehlenden Daten endet die Abfrage mit Fehler innerhalb maximal drei Versuchen zu je 15 Sekunden. Eine tatsächlich leere vollständige Suche bleibt erfolgreich; Stop/AH-Schließen bricht die Wartephase ab.
+14. Item- und Commodity-Käufe getrennt prüfen: nur passende Serverereignisse buchen Menge und Kosten. Globale Commodity-Ereignisse dürfen den Item-Auftrag nicht abschließen oder abbrechen. Gleichzeitige reale Einkäufe in mehreren Addons weiterhin vermeiden; die Mock-Regressionen erzeugen dafür gezielt fremde Ereignisse.
+15. Vollständiger Reset: SavedVariables zuvor bei beendetem Spiel sichern. `/aht reset` beziehungsweise **Addon komplett zurücksetzen** öffnen, abbrechen und unveränderte Daten prüfen. Erneut öffnen und **Alles löschen und neu laden** bestätigen. Die Oberfläche lädt automatisch neu. Alle Beta-Märkte, Preise, Verläufe, Berufs-/Rezeptkataloge, Listen, Aufträge und Kauf-/Postingprotokolle sind leer, Einstellungen auf Werkseinstellungen. Laufender Kauf/Post verhindert Reset. Nach vollständigem Neustart kommen keine alten Berufs- oder Preisdaten zurück; später erfasste aktuelle Live-Daten sind erwartbar.
+
+Automatisiert prüfen sieben Tests den internen Marktreset und fünf weitere den vollständigen Reset einschließlich Berufs-/Rezeptdaten, Kauf-/Post-Sperre, Rückkehr zu Werkseinstellungen und Sperre später Logout-/Berufsereignisse. Frische Interpreter prüfen den serialisierten Neustart für beide Fälle. Diese Tests führen keinen Reset echter Benutzerdaten aus.
 
 ## Nicht versprochen
 

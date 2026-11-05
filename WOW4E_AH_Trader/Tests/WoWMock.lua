@@ -79,7 +79,7 @@ function GetCurrentRegion() return 3 end
 function UnitName() return TEST.characterName end
 function UnitFactionGroup() return TEST.factionName or TEST.factionGroup, TEST.factionGroup end
 function IsPVPRealm() return TEST.realmMode == "pvp" end
-function GetBuildInfo() return "1.60.1", "69913", "Sep 17 2026", 16001 end
+function GetBuildInfo() return "1.60.1", "70755", "Nov 3 2026", 16001 end
 function GetLocale() return "deDE" end
 function date(format, t) return os.date(format, t) end
 function GetItemInfo(id) return "Item " .. tostring(id), "item:" .. tostring(id), 1, 5, 1, "Test", "Test", 20, nil, "icon", 1 end

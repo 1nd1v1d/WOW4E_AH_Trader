@@ -6,9 +6,11 @@ Forever-Port des Turtle-WoW-Addons `TWOW_AH_Trader`.
 
 Den Ordner `WOW4E_AH_Trader` nach folgendem Pfad kopieren:
 
-`World of Warcraft\_classic_beta_\Interface\AddOns\WOW4E_AH_Trader\`
+`World of Warcraft\_forever_\Interface\AddOns\WOW4E_AH_Trader\`
 
-Die aktuelle Beta verwendet Interface `16001` für Version 1.60.1. Bei einem neuen Beta-Build muss der Wert mit `/dump select(4, GetBuildInfo())` geprüft werden.
+Version `0.9.13-beta` ist für den geprüften Release-Client `1.60.1.70755` mit Interface `16001` vorbereitet. Bei einem neuen Client-Build muss der Wert mit `/dump select(4, GetBuildInfo())` geprüft werden. Das ersetzt keine Client-Abnahme.
+
+Beim Wechsel aus `_classic_beta_` die SavedVariables samt vorhandenen Sicherungen bei beendetem Spiel sichern und in das passende Release-Accountverzeichnis übernehmen. Bestehende Release-Daten nicht ungeprüft überschreiben. Beta-/Release-Realm-Pools bleiben getrennt; die Historie wird weder gelöscht noch auf einen fremden Markt umgeschlüsselt.
 
 ## Befehle
 
@@ -23,7 +25,15 @@ Die aktuelle Beta verwendet Interface `16001` für Version 1.60.1. Bei einem neu
 - `/aht ruf` – Runenstoffspenden bis Ehrfürchtig für die beobachtete Hauptstadtfraktion ausgeben
 - `/aht stop` – laufende Operationen abbrechen
 - `/aht debug` – Runtime- und API-Diagnose
-- `/aht reset` – gespeicherte Marktdaten löschen
+- `/aht reset` – Bestätigung für einen vollständigen Addonreset einschließlich Berufen, Rezepten und Einstellungen
+
+## Das gesamte Addon zurücksetzen
+
+Unter **Mehr → Addon komplett zurücksetzen**, in den Einstellungen oder mit `/aht reset` den Dialog öffnen. **Abbrechen** und Schließen ändern keine Daten. **Alles löschen und neu laden** leert die gesamte AHT-Datenbank einschließlich aller Beta-/Regionspools, Berufs-/Rezeptkataloge, Preise, Verläufe, Listen, Bestände, Aufträge, Kauf-/Postingprotokolle und Einstellungen. Auch unbekannte alte Beta-Felder werden entfernt; die kanonische SavedVariables-Referenz bleibt erhalten.
+
+Die Oberfläche wird nach Bestätigung automatisch neu geladen und der leere Stand gespeichert. AHT verwendet wieder Werkseinstellungen; Auctionator-Fallback ist standardmäßig aus. Während eines laufenden Kaufs oder Posts ist der Reset gesperrt. Scans und zwischengespeicherte Preispläne werden verworfen. Ausstehende Berufs-/Inventarereignisse dürfen während des Neuladens keine alten Daten zurückschreiben.
+
+Danach Berufe und Bank bei Bedarf erneut öffnen und das AH neu scannen. Aktuelle Live-Daten werden wieder normal erfasst. Die SavedVariables-Datei muss nicht manuell gelöscht werden. Die Installation allein setzt keine Daten zurück.
 
 ## Bedienoberfläche
 
@@ -61,7 +71,11 @@ Die Funktion nutzt bevorzugt `C_Reputation.GetWatchedFactionData()` und fällt a
 
 Alle AH-Anfragen laufen über `AuctionHouse.lua`. Käufe und Posts benötigen eine sichtbare Bestätigung. Commodity-Käufe haben zusätzlich eine zweite Bestätigung nach `COMMODITY_PRICE_UPDATED`, weil der Client den aktuellen Gesamtpreis erst nach dem Start der Preisabfrage liefert. Preis, Menge, Bestand und Gold werden vor der Aktion erneut geprüft. Bei AH-Schließen, Timeout oder Throttle wird die Operation abgebrochen oder kontrolliert wiederholt.
 
-Die Laufzeitdauer wird intern als Modern-AH-Enum `1/2/3` geführt (12/24/48 Stunden). Dadurch werden Deposit-Berechnung und Posting nicht mit den sichtbaren Stundenwerten verwechselt.
+Die Laufzeitdauer wird intern als Modern-AH-Enum `1/2/3` geführt. Die zugehörigen sichtbaren Forever-Laufzeiten sind **2/8/24 Stunden**. Dadurch werden Deposit-Berechnung und Posting nicht mit den sichtbaren Stundenwerten verwechselt.
+
+Detailabfragen warten auf verfügbare ItemKey-Daten. Nicht verfügbare oder noch leere unvollständige Suchresultate lösen eine begrenzte Wiederholung aus. Eine bestätigte vollständige Suche mit null Angeboten ist dagegen gültig. Pro Abfrage gibt es maximal drei Versuche zu je 15 Sekunden; Pagination verlängert diese Fristen nicht. Fehlende optionale Prüf-APIs behalten den bisherigen kompatiblen Abfragepfad bei.
+
+Kaufereignisse werden nach Item-/Commodity-Transaktion und aktueller Kaufphase zugeordnet. Fremde Commodity-Erfolge oder -Fehler schließen keinen wartenden Item-Kauf ab. Globale Ereignisse ohne eindeutige Kennung können parallele Käufe desselben Typs aus anderen Addons weiterhin nicht sicher auseinanderhalten.
 
 ## Marktwert und Chancen
 

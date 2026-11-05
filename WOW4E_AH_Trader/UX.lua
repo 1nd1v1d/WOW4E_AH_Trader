@@ -429,6 +429,42 @@ function UI:ShowFilters(column)
     frame:Show()
 end
 
+function UI:ShowResetAddon()
+    self:ShowResetMarket(true)
+end
+
+function UI:ShowResetMarket(fullReset)
+    if not AHT.Store:EnsureLoaded() then self:ShowDatabaseRecovery(); return end
+    local frame = self:Window("resetMarket", fullReset and "AHT komplett zurücksetzen" or "AHT-Marktdaten zurücksetzen", 520, 345)
+    frame.fullReset = fullReset == true
+    if not frame.message then
+        frame.message = Text(frame, "", 480)
+        frame.message:SetPoint("TOPLEFT", 18, -55)
+        frame.message:SetJustifyV("TOP")
+        frame.message:SetHeight(190)
+        frame.status = Text(frame, "", 480)
+        frame.status:SetPoint("BOTTOMLEFT", 18, 54)
+        frame.status:SetHeight(34)
+        frame.confirm = Button(frame, "Alle Marktdaten löschen", 230, function()
+            if not frame:IsShown() then return end
+            local ok, reason = AHT:ResetMarket(frame.fullReset)
+            if not ok then frame.status:SetText(AHT:ErrorText(reason)) end
+        end)
+        frame.confirm:SetPoint("BOTTOMLEFT", 18, 16)
+        frame.cancel = Button(frame, "Abbrechen", 130, function() frame:Hide() end)
+        frame.cancel:SetPoint("LEFT", frame.confirm, "RIGHT", 12, 0)
+    end
+    if fullReset then
+        frame.message:SetText("Löscht ALLE gespeicherten AHT-Daten:\n\nAH-Preise und Verläufe, sämtliche Berufs- und Rezeptdaten, Beobachtungs- und Einkaufslisten, Taschen-/Bank-Snapshots, Aufträge, Kauf- und Postingprotokolle sowie alle Einstellungen und Filter.\n\nDas Addon startet danach mit Werkseinstellungen. WoW lädt die Oberfläche sofort neu und speichert den leeren Stand.\n\nDieser Reset kann im Addon nicht rückgängig gemacht werden. Später neu erfasste Live-Daten werden wieder normal gespeichert.")
+        frame.confirm:SetText("Alles löschen und neu laden")
+    else
+        frame.message:SetText("Löscht alle AHT-AH-Preise, Preisverläufe und Scanstände aus allen Markt- und Beta-Pools.\n\nRezepte, Beobachtungslisten, Bestände, Aufträge und gebuchte Käufe bleiben erhalten. Aufträge benötigen neue Preisprüfungen.\n\nDer Auctionator-Preisfallback wird ausgeschaltet. Andere Einstellungen bleiben erhalten.\n\nNach dem Reset das AH neu scannen. Dauerhaft gespeichert wird beim Reload oder Logout.")
+        frame.confirm:SetText("Alle Marktdaten löschen")
+    end
+    frame.status:SetText("")
+    frame:Show()
+end
+
 function UI:ShowSettings()
     local frame = self:Window("settings", "AH Trader - Einstellungen", 490, 475)
     local fields = {
@@ -473,6 +509,8 @@ function UI:ShowSettings()
         end
         AHT.Store:Save(); frame:Hide(); AHT:Refresh()
     end)
+    frame.resetMarket = frame.resetMarket or Button(frame, "Addon komplett zurücksetzen", 250, function() self:ShowResetAddon() end)
+    frame.resetMarket:SetPoint("LEFT", frame.save, "RIGHT", 12, 0)
     frame:Show()
 end
 
@@ -730,6 +768,7 @@ function UI:Create()
         { label = "Einkaufslisten", action = function() self:ShowLists() end },
         { label = "Verkauf vorbereiten", action = function() self:ShowSellingWorkspace() end },
         { label = "Einstellungen", action = function() self:ShowSettings() end },
+        { label = "Addon komplett zurücksetzen", action = function() self:ShowResetAddon() end },
         { label = "Spalten auswählen", action = function() self:ShowColumnOptions() end },
         { label = "Ruf", action = function() self:SetView("reputation") end },
         { label = "Diagnose", action = function() self:SetView("diagnostics") end },

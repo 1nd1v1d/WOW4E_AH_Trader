@@ -318,14 +318,28 @@ function AHT.Store:RebuildIndexes()
     AHT.DB.byItemID = byItemID
 end
 
+function AHT.Store:ResetAll()
+    if not self:EnsureLoaded() then return false end
+    -- Keep the canonical table identity; remove all old and unknown Beta fields.
+    for key in pairs(AHT.DB) do AHT.DB[key] = nil end
+    CopyDefaults(AHT.DB, DEFAULT_DB)
+    self:SelectMarketPool()
+    return self:Save()
+end
+
 function AHT.Store:ResetMarket()
     if not self:EnsureLoaded() then return false end
-    AHT.DB.market = {}
-    AHT.DB.byItemID = {}
-    AHT.DB.history = {}
-    AHT.DB.dailyHistory = {}
-    self:Save()
-    return true
+    local db = AHT.DB
+    -- Clear every pool, including legacy Beta aliases. Otherwise the migration
+    -- can select a richer old pool and resurrect prices after the next login.
+    db.marketPools = {}
+    for _, field in ipairs({ "market", "byItemID", "history", "dailyHistory", "scan" }) do db[field] = {} end
+    CopyDefaults(db.scan, DEFAULT_DB.scan)
+    db.lastCompletedMarketScanAt = nil
+    db.marketResetAt = AHT:Now()
+    db.settings.useAuctionator = false
+    self:SelectMarketPool()
+    return self:Save()
 end
 
 function AHT.Store:MarketKey(itemID, itemKey)

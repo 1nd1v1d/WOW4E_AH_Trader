@@ -6,7 +6,18 @@
 
 Ein eigenständiger Auction-House-, Rezept- und Margenanalysator für **World of Warcraft: Forever**. Das Addon ist aus dem ursprünglichen `TWOW_AH_Trader`-Projekt abgeleitet, verwendet aber eine getrennte moderne API-Schicht für die Forever-Beta.
 
-> Status: Forever-Beta, Interface `16001`, Version `0.9.0-beta`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
+> Status: Forever, Interface `16001`, Version `0.9.13-beta`; Zielclient `1.60.1.70755`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
+
+## Neu in 0.9.13: Addon vollständig zurücksetzen
+
+**Mehr → Addon komplett zurücksetzen**, der gleichnamige Knopf in den Einstellungen oder **`/aht reset`** öffnen eine Bestätigung. Erst **Alles löschen und neu laden** entfernt sämtliche gespeicherten AHT-Daten und lädt die WoW-Oberfläche automatisch neu.
+
+Gelöscht werden alle Markt-/Beta-Pools, Preise, Verläufe, Scanstände, **Berufs- und Rezeptdatenbanken**, Beobachtungs-/Einkaufslisten, gespeicherten Bestände, Aufträge, Kauf-/Postingprotokolle und Einstellungen. AHT beginnt mit einer leeren Datenbank und Werkseinstellungen. Kein stiller Reset beim Installieren. Laufende Käufe/Posts zuerst abschließen oder abbrechen. Der Dialog kann ohne Änderung geschlossen werden. Neue Live-Daten, etwa der aktuelle Tascheninhalt nach dem Neustart oder Rezepte beim Öffnen eines Berufs, werden danach wieder normal erfasst.
+
+## Kompatibilitätskorrekturen in 0.9.11
+
+- Detailabfragen warten auf verfügbare ItemKey-Daten. Noch nicht geladene Suchresultate werden erneut geprüft und nicht als erfolgreicher leerer Markt behandelt. Maximal drei Versuche mit jeweils 15 Sekunden; Wiederholungsereignisse verlängern die Frist nicht.
+- Commodity-Ereignisse verändern keine wartenden Item-Käufe. Auch Item-Kaufereignisse werden nur für die passende Transaktionsart und Phase verarbeitet. Ohne eindeutige Transaktionskennung bleiben parallele Käufe aus mehreren Addons zu vermeiden.
 
 ## Neu: klarere Arbeitsabläufe nach Auctionator-Vorbild
 
@@ -19,7 +30,7 @@ Ein eigenständiger Auction-House-, Rezept- und Margenanalysator für **World of
 - Begrenzter Pool sichtbarer Tabellenzeilen, gebündelte Suchupdates, sortierbare Spalten und **Rechtsklick auf jede Überschrift zum Filtern**. Suche, Sortierung, Filter, optionale Marktspalten und Position werden je Ansicht gespeichert.
 - Native WoW-Reiter, Itemicons, Seltenheitsfarben und Münzanzeigen. Schwarze, deckende, verschiebbare Arbeitsfenster; Escape schließt das oberste AHT-Fenster. Der Rezeptplan bleibt unabhängig vom AH-Fenster.
 - Benannte Einkaufs-/Beobachtungslisten, gemeinsame offene Zutaten mehrerer Aufträge, letzte Suchen, 7-/30-Tage-Preisbalken und kleine Einstellungen unter **Mehr**.
-- Schema-5-Migration ohne Löschen vorhandener Preise/Rezepte. Markt und Historie werden nach Region und vom Client gemeldeten verbundenen Realms getrennt. Altbestände behalten den Hinweis „Herkunft unbekannt“; das tatsächliche Forever-Marktpoolverhalten muss im Client geprüft werden.
+- Schema-5-Migration ohne Löschen vorhandener Preise/Rezepte. Markt und Historie werden nach dem vom Client gemeldeten verbundenen Realm-Set getrennt; wechselnde numerische Regionswerte ändern den Pool nicht. Altbestände behalten den Hinweis „Herkunft unbekannt“; das tatsächliche Forever-Marktpoolverhalten muss im Client geprüft werden.
 - Optionaler Auctionator-API-v1-Fallback mit Quelle/Alter und Einkaufslistenexport. Fremde Cachepreise erzeugen **keine** neuen AHT-Historienproben. Standalone-Betrieb bleibt möglich.
 
 Geschützte Käufe benötigen sichtbare Spieleraktionen. AHT bereitet die nächsten Schritte automatisch vor, umgeht aber keine WoW-Bestätigungen. Parallelkäufe oder parallele Vollscans in Auctionator und AHT vermeiden. Der manuell auswählbare **Replikat-Scan ist experimentell** und fällt bei Ablehnung/Timeout auf die AH-Übersicht mit maximal 100 Seiten zurück.
@@ -65,10 +76,12 @@ Geschützte Käufe benötigen sichtbare Spieleraktionen. AHT bereitet die nächs
 Den Ordner `WOW4E_AH_Trader` nach folgendem Pfad kopieren:
 
 ```text
-World of Warcraft\_classic_beta_\Interface\AddOns\WOW4E_AH_Trader\
+World of Warcraft\_forever_\Interface\AddOns\WOW4E_AH_Trader\
 ```
 
-**Für 0.9.0 das Spiel vollständig beenden und neu starten**, weil neue TOC-Module hinzugekommen sind. Ein bloßes `/reload` übernimmt neue Dateilisten nicht zuverlässig. Die bestehende Datei `WTF/Account/<Account>/SavedVariables/WOW4E_AH_Trader.lua` nicht löschen oder während eines laufenden Clients überschreiben.
+**Für die Installation das Spiel vollständig beenden und neu starten.** Bei Änderungen an der TOC-Dateiliste übernimmt ein bloßes `/reload` neue Module nicht zuverlässig. Die bestehende Datei `WTF/Account/<Account>/SavedVariables/WOW4E_AH_Trader.lua` nicht löschen oder während eines laufenden Clients überschreiben.
+
+Beim Umstieg aus `_classic_beta_` werden Addon und gespeicherte Daten nicht automatisch nach `_forever_` übernommen. SavedVariables und vorhandene `.bak`-Dateien zuerst sichern und nur in das passende Release-Accountverzeichnis übernehmen. Beta- und Release-Märkte bleiben getrennt, wenn der Client unterschiedliche Realm-Sets meldet; historische Pools nicht löschen oder umbenennen.
 
 ## Befehle
 
@@ -87,7 +100,7 @@ World of Warcraft\_classic_beta_\Interface\AddOns\WOW4E_AH_Trader\
 | `/aht chancen` | belastbare AH-Chancen und Netto-ROI anzeigen |
 | `/aht stop` | laufende Operationen abbrechen |
 | `/aht debug` | Client- und API-Diagnose ausgeben |
-| `/aht reset` | gespeicherte Marktdaten löschen |
+| `/aht reset` | Bestätigung für einen vollständigen Addonreset einschließlich Berufen, Rezepten und Einstellungen |
 
 Beim Öffnen des Auktionshauses erscheint ein `AH Trader`-Button direkt unterhalb der AH-Titelleiste. Die Hauptnavigation fokussiert `Herstellen`, `Markt`, `Aufträge` und `Chancen`; `Ruf` und `Diagnose` liegen unter `Mehr`. Die Berufsauswahl und der Transmute-Filter liegen in `Herstellen`. In `Markt` wechselt der Filter zwischen allen erfassten, beobachteten und in Taschen/Bank vorhandenen Items. Die Suche filtert nach Name, Item-ID und Beruf; `Nur profitabel` grenzt die passenden Ansichten auf positive Ergebnisse ein. Jede sichtbare Tabellenüberschrift ist anklickbar und sortiert ihre Spalte. Ein einfacher Klick wählt eine Zeile und zeigt zusätzliche Angaben im Detailbereich; `Im AH suchen` und `Kaufplan`/Aktionen sind dort sichtbar. Fensterposition, Größe, Ansicht, Filter und Sortierung werden gespeichert.
 
@@ -163,7 +176,7 @@ node .\WOW4E_AH_Trader\Tests\lua-balance.mjs
 
 Ein erfolgreicher Audit ersetzt keinen echten Test im Forever-Client. Für die erste Ingame-Prüfung empfiehlt sich ein kleiner Scan sowie ein unkritischer Kauf-/Postversuch mit niedriger Menge.
 
-Zusätzlich echte Lua-5.1-Ausführung mit nachgebildeten WoW-APIs, einschließlich Ereigniskette und serialisiertem Neustart:
+Zusätzlich echte Lua-5.1-Ausführung mit nachgebildeten WoW-APIs, einschließlich Ereigniskette, Cache-/Timeout-Regressionen, Transaktionszuordnung und serialisiertem Neustart:
 
 ```powershell
 python -m venv .venv-aht-tests

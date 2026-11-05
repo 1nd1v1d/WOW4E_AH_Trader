@@ -195,10 +195,29 @@ function AHT.AH:Pump()
     local target = operation.target
     operation.itemKey = target.itemKey or AHT:MakeItemKey(target.itemID)
     operation.startedAt = GetTime and GetTime() or 0
-    operation.state = "sent"
+    operation.state = "waiting_cache"
     self.active = operation
     AHT.State.lastOperation = operation
     AHT.State.status = "ah_query"
+
+    self:SendActiveSearch()
+end
+
+function AHT.AH:SendActiveSearch()
+    local operation = self.active
+    if not operation or not AHT.AHOpen or not self:IsReady() then return end
+    local now = GetTime and GetTime() or 0
+    operation.nextSendAt = now + 0.25
+
+    -- GetItemKeyInfo requests missing cache data. Do not send a query that the
+    -- client can silently ignore while that data is still loading.
+    if C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo then
+        local ok, info = pcall(C_AuctionHouse.GetItemKeyInfo, operation.itemKey)
+        if not ok or not info then
+            operation.state = "waiting_cache"
+            return
+        end
+    end
 
     if not C_AuctionHouse or not C_AuctionHouse.SendSearchQuery then
         self:Finish({}, { error = "send_search_query_missing" })
@@ -209,29 +228,71 @@ function AHT.AH:Pump()
     -- returned rows ourselves, so the commodity price order is sufficient for
     -- both commodity and item searches.
     local sorts = { { sortOrder = 0, reverseSort = false } }
+    operation.state = "sent"
     local ok, err = SafeCall(C_AuctionHouse.SendSearchQuery, operation.itemKey, sorts, false)
-    if not ok then
+    if not ok or err == false then
         self:Finish({}, { error = tostring(err or "send_search_query_failed") })
     end
 end
 
-function AHT.AH:OnUpdate()
-    if not self.active or not self.active.startedAt then return end
-    local now = GetTime and GetTime() or 0
-    if now - self.active.startedAt < self.timeout then return end
-
+function AHT.AH:Retry(reason)
     local operation = self.active
-    self.active = nil
+    if not operation then return end
     if operation.retries < self.retryLimit and AHT.AHOpen then
+        self.active = nil
         operation.retries = operation.retries + 1
         table.insert(self.queue, 1, operation)
         AHT.State.status = "ah_retry"
         self:SchedulePump()
     else
-        self:CallCallback(operation, {}, { error = "timeout", operationID = operation.id })
+        self:Finish({}, { error = reason, operationID = operation.id })
         AHT.State.status = "ah_error"
-        self:SchedulePump()
     end
+end
+
+function AHT.AH:OnUpdate()
+    local operation = self.active
+    if not operation or not operation.startedAt then return end
+    local now = GetTime and GetTime() or 0
+    if now - operation.startedAt >= self.timeout then
+        self:Retry(operation.state == "waiting_cache" and "item_key_timeout" or "timeout")
+    elseif operation.state == "waiting_cache" and now >= (operation.nextSendAt or 0) then
+        self:SendActiveSearch()
+    elseif operation.state == "waiting_results" and now >= operation.nextSendAt then
+        self:Retry("search_results_unavailable")
+    end
+end
+
+function AHT.AH:CheckSearchResults(operation, commodity)
+    local ref = commodity and operation.target.itemID or operation.itemKey
+    local kind = commodity and "Commodity" or "Item"
+    local fullFunction = C_AuctionHouse["HasFull" .. kind .. "SearchResults"]
+    local quantityFunction = C_AuctionHouse["Get" .. kind .. "SearchResultsQuantity"]
+    if not quantityFunction then
+        quantityFunction = C_AuctionHouse["GetNum" .. kind .. "SearchResults"]
+    end
+    local ready, full = true, true
+    if C_AuctionHouse.HasSearchResults then
+        local ok, has = pcall(C_AuctionHouse.HasSearchResults, operation.itemKey)
+        ready = ok and has == true
+    end
+    if ready and fullFunction then
+        local ok, value = pcall(fullFunction, ref)
+        ready, full = ok, value == true
+        if ready and not full and quantityFunction then
+            local quantityOK, quantity = pcall(quantityFunction, ref)
+            ready = quantityOK and (tonumber(quantity) or 0) > 0
+        end
+    end
+    if not ready then
+        -- A matching event can precede usable results. Leave the callback and
+        -- market history untouched, then retry within the existing limit.
+        if operation.state ~= "waiting_results" then
+            operation.nextSendAt = (GetTime and GetTime() or 0) + 1
+        end
+        operation.state = "waiting_results"
+    end
+    return ready, full
 end
 
 local function IsOwned(info)
@@ -343,22 +404,14 @@ end
 function AHT.AH:OnEvent(eventName, itemRef)
     if THROTTLE_EVENTS[eventName] then
         if eventName == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and self.active then
-            local operation = self.active
-            self.active = nil
-            if operation.retries < self.retryLimit then
-                operation.retries = operation.retries + 1
-                table.insert(self.queue, 1, operation)
-                self:SchedulePump()
-            else
-                self:CallCallback(operation, {}, { error = "throttled", operationID = operation.id })
-            end
+            self:Retry("throttled")
         elseif eventName == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
             self:SchedulePump()
         end
         return
     end
 
-    if not self.active then return end
+    if not self.active or self.active.state == "waiting_cache" then return end
     if eventName == "ITEM_SEARCH_RESULTS_UPDATED" then
         local operation = self.active
         -- Other AH addons can receive the same global event. Only consume the
@@ -368,14 +421,13 @@ function AHT.AH:OnEvent(eventName, itemRef)
                 AHT:ItemKeyString(itemRef) ~= AHT:ItemKeyString(operation.itemKey) then
             return
         end
+        local ready, full = self:CheckSearchResults(operation, false)
+        if not ready then return end
         local results, meta = self:CollectItemResults(operation)
-        if C_AuctionHouse.HasFullItemSearchResults and C_AuctionHouse.RequestMoreItemSearchResults then
-            local ok, full = pcall(C_AuctionHouse.HasFullItemSearchResults, operation.itemKey)
-            if ok and not full then
-                local requested = pcall(C_AuctionHouse.RequestMoreItemSearchResults, operation.itemKey)
-                if requested then operation.startedAt = GetTime(); return end
-                meta.error = "item_pagination_failed"
-            end
+        if not full then
+            local ok, accepted = SafeCall(C_AuctionHouse.RequestMoreItemSearchResults, operation.itemKey)
+            if ok and accepted ~= false then operation.state = "sent"; return end
+            meta.error = "item_pagination_failed"
         end
         self:Finish(results, meta)
     elseif eventName == "COMMODITY_SEARCH_RESULTS_UPDATED" then
@@ -383,14 +435,13 @@ function AHT.AH:OnEvent(eventName, itemRef)
         if itemRef and tonumber(itemRef) and tonumber(itemRef) ~= tonumber(operation.target.itemID) then
             return
         end
+        local ready, full = self:CheckSearchResults(operation, true)
+        if not ready then return end
         local results, meta = self:CollectCommodityResults(operation)
-        if C_AuctionHouse.HasFullCommoditySearchResults and C_AuctionHouse.RequestMoreCommoditySearchResults then
-            local ok, full = pcall(C_AuctionHouse.HasFullCommoditySearchResults, operation.target.itemID)
-            if ok and not full then
-                local requested = pcall(C_AuctionHouse.RequestMoreCommoditySearchResults, operation.target.itemID)
-                if requested then operation.startedAt = GetTime(); return end
-                meta.error = "commodity_pagination_failed"
-            end
+        if not full then
+            local ok, accepted = SafeCall(C_AuctionHouse.RequestMoreCommoditySearchResults, operation.target.itemID)
+            if ok and accepted ~= false then operation.state = "sent"; return end
+            meta.error = "commodity_pagination_failed"
         end
         self:Finish(results, meta)
     end

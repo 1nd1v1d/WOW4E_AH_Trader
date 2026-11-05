@@ -17,10 +17,11 @@ lua.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
 for entry in entries:
     compile_lua((root / entry).read_text(encoding="utf-8-sig"), "@" + entry)()
 lua.execute((root / "Tests" / "Behavior.lua").read_text(encoding="utf-8-sig"))
+lua.execute((root / "Tests" / "Compatibility.lua").read_text(encoding="utf-8-sig"))
 
 # WoW does not preserve table aliases across serialization: mimic its emitted
 # Lua literals and initialize a completely fresh interpreter, not the old table.
-lua.execute("""
+serialization_code = """
 function TEST.Serialize(value, stack)
     local kind = type(value)
     if kind == 'string' then return string.format('%q', value) end
@@ -33,7 +34,8 @@ function TEST.Serialize(value, stack)
     return '{' .. table.concat(fields, ',') .. '}'
 end
 assert(WOW4E_AHT.Store:Save())
-""")
+"""
+lua.execute(serialization_code)
 snapshot = lua.eval("TEST.Serialize(WOW4E_AHT_DB)")
 fresh = LuaRuntime(unpack_returned_tuples=True)
 fresh.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
@@ -49,4 +51,55 @@ assert(#WOW4E_AHT.DB.postingHistory == 1)
 assert(WOW4E_AHT.DB.production.orders)
 TEST.Flush()
 print('PASS fresh-interpreter SavedVariables serialization and restart')
+""")
+
+fresh.execute((root / "Tests" / "ResetMarket.lua").read_text(encoding="utf-8-sig"))
+fresh.execute(serialization_code)
+reset_snapshot = fresh.eval("TEST.Serialize(WOW4E_AHT_DB)")
+after_reset = LuaRuntime(unpack_returned_tuples=True)
+after_reset.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
+after_reset.execute("WOW4E_AHT_DB = " + reset_snapshot)
+for entry in entries:
+    after_reset.execute((root / entry).read_text(encoding="utf-8-sig"))
+after_reset.execute("""
+assert(WOW4E_AHT:Initialize())
+assert(WOW4E_AHT.Store:GetPrice(800) == nil)
+assert(next(WOW4E_AHT.DB.market) == nil)
+assert(next(WOW4E_AHT.DB.history) == nil)
+assert(WOW4E_AHT.DB.settings.useAuctionator == false)
+assert(WOW4E_AHT.DB.scan.status == 'never')
+assert(WOW4E_AHT.DB.lastCompletedMarketScanAt == nil)
+assert(#WOW4E_AHT.Recipes:GetList() == 1)
+assert(WOW4E_AHT.DB.shoppingLists.Test)
+assert(WOW4E_AHT.DB.production.purchases.resetTest.total == 84)
+assert(WOW4E_AHT.DB.production.orders['reset-test'].requirements[1].spent == 84)
+for _, pool in pairs(WOW4E_AHT.DB.marketPools) do
+    assert(next(pool.market) == nil and next(pool.history) == nil)
+end
+TEST.Flush()
+print('PASS fresh-interpreter reset stays empty and preserves recipes and paid purchases')
+""")
+
+after_reset.execute((root / "Tests" / "ResetAll.lua").read_text(encoding="utf-8-sig"))
+after_reset.execute(serialization_code)
+empty_snapshot = after_reset.eval("TEST.Serialize(WOW4E_AHT_DB)")
+empty = LuaRuntime(unpack_returned_tuples=True)
+empty.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
+empty.execute("WOW4E_AHT_DB = " + empty_snapshot)
+for entry in entries:
+    empty.execute((root / entry).read_text(encoding="utf-8-sig"))
+empty.execute("""
+assert(WOW4E_AHT:Initialize())
+local db = WOW4E_AHT.DB
+for _, key in ipairs({'market', 'history', 'dailyHistory', 'recipes', 'recipeIndex', 'professions',
+        'materials', 'shoppingLists', 'recentSearches', 'postingHistory'}) do
+    assert(next(db[key]) == nil, key .. ' was restored after complete reset')
+end
+assert(next(db.production.orders) == nil and next(db.production.purchases) == nil)
+assert(db.inventory.characters.beta == nil)
+assert(db.settings.budgetCopper == 0 and db.settings.minMarginPercent == 10)
+assert(db.unknownBetaData == nil and db.recoveryValues == nil)
+assert(#WOW4E_AHT.Recipes:GetList() == 0)
+TEST.Flush()
+print('PASS fresh-interpreter complete reset keeps professions and recipes empty')
 """)

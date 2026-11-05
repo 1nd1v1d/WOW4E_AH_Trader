@@ -2,7 +2,7 @@ WOW4E_AHT = WOW4E_AHT or {}
 local AHT = WOW4E_AHT
 
 AHT.ADDON_NAME = "WOW4E_AH_Trader"
-AHT.VERSION = "0.9.10-beta"
+AHT.VERSION = "0.9.13-beta"
 AHT.AHOpen = false
 AHT.Initialized = false
 AHT.State = {
@@ -186,7 +186,68 @@ function AHT:InitializeNewDatabase()
     return initialized == true
 end
 
+function AHT:ResetAll()
+    return self:ResetMarket(true)
+end
+
+function AHT:ResetMarket(fullReset)
+    if not self.Store or not self.Store:EnsureLoaded() then return false, "database_not_loaded" end
+    if fullReset and type(ReloadUI) ~= "function" then return false, "reload_unavailable" end
+    -- Never discard bookkeeping while a real purchase/post can still complete.
+    if (self.Buyer and self.Buyer.pending) or (self.Poster and self.Poster.pending) then
+        return false, "market_reset_busy"
+    end
+    if self.UI and self.UI.CancelAHRecipeScan then self.UI:CancelAHRecipeScan() end
+    if self.Scanner then self.Scanner:Stop("market_reset") end
+    if self.Production then
+        for id, token in pairs(self.Production.previewTokens or {}) do self.Production.previewTokens[id] = token + 1 end
+        self.Production.runtimePlans = {}
+        self.Production.active, self.Production.callback = nil, nil
+        for _, order in pairs(self.DB.production.orders) do
+            if order.status ~= "completed" and order.status ~= "cancelled" then
+                order.preview = nil
+                order.status, order.lastError, order.updatedAt = "paused", "market_reset", self:Now()
+                for _, requirement in ipairs(order.requirements or {}) do
+                    if requirement.source ~= "vendor" then
+                        requirement.unitPrice, requirement.maxUnitPrice = nil, nil
+                        requirement.previewQuantity, requirement.previewCost = nil, nil
+                    end
+                end
+            end
+        end
+    end
+    if self.AH then self.AH:Cancel("market_reset"); self.AH.lastResults = nil end
+    if self.Poster then self.Poster.priceChecked = {} end
+    if not fullReset and not self.Store:ResetMarket() then return false, "database_not_loaded" end
+    self.State.lastOperation = nil
+    self.State.status = self.AHOpen and "ah_open" or "ready"
+    if self.UI then
+        for _, frame in pairs(self.UI.dialogs or {}) do frame.plan, frame.offers = nil, nil; frame:Hide() end
+        for _, key in ipairs({ "ahRecipePanel", "actionDialog" }) do
+            if self.UI[key] then self.UI[key]:Hide() end
+        end
+        self.UI.selectedResult, self.UI.selectedKey = nil, nil
+    end
+    if fullReset then
+        -- Do not let logout/queued profession events write the old catalog or
+        -- inventory back while WoW serializes the empty database for ReloadUI.
+        self.State.resetPending = true
+        if self.Recipes then self.Recipes.list = {}; self.Recipes.refreshing = false end
+        if self.Calculator then self.Calculator.results = {} end
+        if not self.Store:ResetAll() then self.State.resetPending = nil; return false, "database_not_loaded" end
+        ReloadUI()
+        return true
+    end
+    self:Refresh()
+    self:Print(self.L.reset)
+    return true
+end
+
 function AHT:OnEvent(eventName, ...)
+    if self.State.resetPending then
+        if eventName == "PLAYER_LOGOUT" and self.Store then self.Store:Save() end
+        return
+    end
     if eventName == "ADDON_LOADED" then
         local addonName = ...
         if addonName == self.ADDON_NAME then self:Initialize() end
@@ -270,6 +331,7 @@ AHT.EventFrame:SetScript("OnEvent", function(_, eventName, ...)
 end)
 
 AHT.EventFrame:SetScript("OnUpdate", function(_, elapsed)
+    if AHT.State.resetPending then return end
     if AHT.AH and AHT.AH.OnUpdate then AHT.AH:OnUpdate(elapsed) end
     if AHT.Buyer and AHT.Buyer.OnUpdate then AHT.Buyer:OnUpdate(elapsed) end
     if AHT.Scanner and AHT.Scanner.OnUpdate then AHT.Scanner:OnUpdate(elapsed) end
@@ -323,8 +385,7 @@ SlashCmdList.WOW4E_AHT = function(message)
     elseif command == "ruf" or command == "rep" or command == "reputation" then
         if AHT.UI then AHT.UI:SetView("reputation") end
     elseif command == "reset" then
-        if AHT.Store then AHT.Store:ResetMarket() end
-        AHT:Print(AHT.L and AHT.L.reset or "Marktdaten gelöscht.")
+        if AHT.UI and AHT.UI.ShowResetAddon then AHT.UI:ShowResetAddon() end
     elseif command == "debug" then
         if AHT.UI then AHT.UI:SetView("diagnostics") end
     elseif command == "newdb" then

@@ -168,6 +168,7 @@ function AHT.Buyer:Execute(plan)
         return
     end
 
+    self.pending.kind = first.kind == "commodity" and "commodity" or "item"
     if first.kind == "commodity" then
         local quantity = plan.quantity
         self.pending.state = "awaiting_price"
@@ -237,7 +238,14 @@ function AHT.Buyer:ConfirmCommodity()
 end
 
 function AHT.Buyer:OnEvent(eventName, ...)
-    if not self.pending then return end
+    local pending = self.pending
+    if not pending then return end
+    if eventName:match("^COMMODITY_") then
+        if pending.kind ~= "commodity" or (pending.state ~= "awaiting_price" and
+                pending.state ~= "awaiting_user_confirmation" and pending.state ~= "awaiting_completion") then return end
+    elseif eventName == "AUCTION_HOUSE_PURCHASE_COMPLETED" or eventName == "AUCTION_HOUSE_PURCHASE_FAILED" then
+        if pending.kind ~= "item" or pending.state ~= "awaiting_completion" then return end
+    end
     if eventName == "COMMODITY_PRICE_UPDATED" and self.pending.state == "awaiting_price" then
         -- Blizzard sends (newUnitPrice, newTotalPrice) here. The item ID is
         -- not part of this event; the pending transaction identifies it.
