@@ -40,7 +40,7 @@ function AHT.Poster:FindItem(itemID)
     return nil
 end
 
-function AHT.Poster:RecommendPrice(result)
+function AHT.Poster:RecommendPrice(result, quantity, duration, deposit)
     local itemID = result and result.output and result.output.itemID
     if not itemID then return nil end
     local snapshot = AHT.Store and AHT.Store:GetMarketSnapshot(itemID) or nil
@@ -48,8 +48,17 @@ function AHT.Poster:RecommendPrice(result)
     local current = snapshot and snapshot.currentPrice
     local settings = AHT.DB.settings
     local recommended = current or market or result.expectedSalePrice or result.salePrice
+    quantity = math.max(1, tonumber(quantity) or 1)
+    local reserve, riskFloorUnknown = 0, false
+    if settings.protectOneFailedAuction then
+        if deposit == nil then deposit = AHT.Calculator:Deposit(itemID, quantity, duration) end
+        riskFloorUnknown = deposit == nil
+        reserve = deposit and deposit / quantity or 0
+    end
+    local cut = math.max(0, math.min(99, tonumber(settings.auctionCutPercent) or 5)) / 100
+    local unitCost = result.complete ~= false and result.costPerOutput or nil
     local floor = math.max(tonumber(settings.sellFloorCopper) or 0,
-        result.costPerOutput and math.ceil(result.costPerOutput / (1 - (settings.auctionCutPercent or 5) / 100)) or 0)
+        math.ceil(((unitCost or 0) + reserve) / (1 - cut)))
     local outlier = current and snapshot and snapshot.p25 and current < snapshot.p25 * 0.5
     if recommended and current and settings.sellStrategy == "undercut" and not outlier then
         recommended = math.max(1, current - (settings.undercutCopper or 1))
@@ -63,6 +72,7 @@ function AHT.Poster:RecommendPrice(result)
         p75 = snapshot and snapshot.p75,
         samples = snapshot and snapshot.marketSamples or 0,
         floor = floor,
+        riskFloorUnknown = riskFloorUnknown,
         estimateOnly = current == nil,
         outlier = outlier,
     }
@@ -70,40 +80,53 @@ end
 
 function AHT.Poster:BuildPlan(result, quantity, duration, unitPrice)
     if not result or not result.output or not result.output.itemID then return nil, "output_missing" end
-    local location, available = self:FindItem(result.output.itemID)
-    if not location then return nil, "item_not_in_bags" end
     local stacks, totalStock = self:GetStock(result.output.itemID)
+    if not stacks[1] then return nil, "item_not_in_bags" end
+    local location, available = stacks[1].location, stacks[1].quantity
     quantity = math.floor(tonumber(quantity) or 1)
     if quantity <= 0 or quantity > totalStock then return nil, "quantity_missing" end
     duration = AHT:NormalizeAuctionDuration(duration or (AHT.DB.settings and AHT.DB.settings.defaultDuration) or 2)
     unitPrice = unitPrice or result.expectedSalePrice or result.salePrice
     if not unitPrice or unitPrice <= 0 then return nil, "price_missing" end
     unitPrice = math.floor(unitPrice)
-    if unitPrice < (self:RecommendPrice(result).floor or 0) then return nil, "price_below_floor" end
-
-    local isCommodity = false
-    if C_AuctionHouse.GetItemCommodityStatus and Enum and Enum.ItemCommodityStatus then
+    local isCommodity
+    if C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus and Enum and Enum.ItemCommodityStatus then
         local ok, status = pcall(C_AuctionHouse.GetItemCommodityStatus, location)
-        isCommodity = ok and status == Enum.ItemCommodityStatus.Commodity
+        if ok and type(status) == "number" and status ~= Enum.ItemCommodityStatus.Unknown then
+            isCommodity = status == Enum.ItemCommodityStatus.Commodity
+        end
     end
+    if isCommodity == nil then return nil, "commodity_status_unknown" end
     local requestedQuantity = quantity
-    local posts = 1
+    local parts, totalDeposit = {}, 0
+    local function AddPart(itemLocation, count)
+        local unitCost = result.complete ~= false and result.costPerOutput or nil
+        local risk = AHT.Calculator:SaleRisk(result.output.itemID, count, unitPrice, unitCost, duration, itemLocation, isCommodity)
+        table.insert(parts, risk)
+        if totalDeposit ~= nil then totalDeposit = risk.deposit ~= nil and totalDeposit + risk.deposit or nil end
+        return risk
+    end
+    local risk
     if not isCommodity then
         quantity = math.min(quantity, available)
         local left = requestedQuantity
-        posts = 0
         for _, stack in ipairs(stacks) do
-            if left > 0 then posts = posts + 1; left = left - stack.quantity end
+            if left > 0 then
+                local count = math.min(left, stack.quantity)
+                local part = AddPart(stack.location, count)
+                if not risk then risk = part end
+                left = left - count
+            end
         end
+    else
+        risk = AddPart(location, quantity)
     end
-    local deposit = 0
-    if isCommodity and C_AuctionHouse.CalculateCommodityDeposit then
-        local ok, value = pcall(C_AuctionHouse.CalculateCommodityDeposit, result.output.itemID, duration, quantity)
-        if ok then deposit = tonumber(value) or 0 end
-    elseif C_AuctionHouse.CalculateItemDeposit then
-        local ok, value = pcall(C_AuctionHouse.CalculateItemDeposit, location, duration, quantity)
-        if ok then deposit = tonumber(value) or 0 end
+    local priceFloor = 0
+    for _, part in ipairs(parts) do
+        local recommendation = self:RecommendPrice(result, part.quantity, duration, part.deposit)
+        priceFloor = math.max(priceFloor, recommendation.floor)
     end
+    if unitPrice < priceFloor then return nil, "price_below_floor", priceFloor end
     return {
         result = result,
         location = location,
@@ -111,13 +134,17 @@ function AHT.Poster:BuildPlan(result, quantity, duration, unitPrice)
         quantity = quantity,
         duration = duration,
         unitPrice = unitPrice,
-        deposit = deposit,
+        deposit = risk.deposit,
+        saleRisk = risk,
+        parts = parts,
+        totalDeposit = totalDeposit,
+        priceFloor = priceFloor,
         isCommodity = isCommodity,
         requestedQuantity = requestedQuantity,
         remainingQuantity = requestedQuantity - quantity,
-        posts = posts,
+        posts = #parts,
         totalStock = totalStock,
-        netIncome = math.floor(unitPrice * quantity * (1 - (AHT.DB.settings.auctionCutPercent or 5) / 100)),
+        netIncome = risk.netIncome,
     }
 end
 
@@ -134,9 +161,16 @@ function AHT.Poster:Post(plan)
         AHT:Print(AHT.L.noAH)
         return false
     end
+    local fresh, reason = self:BuildPlan(plan.result, plan.requestedQuantity, plan.duration, plan.unitPrice)
+    if not fresh then return false, reason end
+    if fresh.quantity ~= plan.quantity or fresh.isCommodity ~= plan.isCommodity then return false, "price_or_quantity_changed" end
+    if fresh.deposit == nil then return false, "deposit_unknown" end
+    if plan.deposit == nil or fresh.deposit > plan.deposit then return false, "deposit_changed" end
+    fresh.onPosted = plan.onPosted
+    plan = fresh
     if GetMoney and plan.deposit > GetMoney() then
         AHT:Print("Posten abgebrochen: nicht genug Gold für das Deposit.")
-        return false
+        return false, "not_enough_money"
     end
     local ok, acceptedOrError
     if plan.isCommodity and C_AuctionHouse.PostCommodity then
@@ -159,7 +193,8 @@ function AHT.Poster:OnEvent(eventName)
     if eventName == "AUCTION_HOUSE_AUCTION_CREATED" and self.pending then
         local plan = self.pending
         table.insert(AHT.DB.postingHistory, { itemID = plan.itemID, name = plan.result.name,
-            quantity = plan.quantity, unitPrice = plan.unitPrice, t = AHT:Now(), marketPoolKey = AHT.DB.marketPoolKey })
+            quantity = plan.quantity, unitPrice = plan.unitPrice, deposit = plan.deposit, duration = plan.duration,
+            t = AHT:Now(), marketPoolKey = AHT.DB.marketPoolKey })
         while #AHT.DB.postingHistory > 500 do table.remove(AHT.DB.postingHistory, 1) end
         AHT.Store:Save()
         AHT:Print("Auktion erstellt.")

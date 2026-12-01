@@ -29,7 +29,6 @@ function AHT.Opportunities:Build()
     if not db or not store then return rows end
 
     local settings = db.settings or {}
-    local cut = (tonumber(settings.auctionCutPercent) or 5) / 100
     local threshold = tonumber(settings.dealThresholdPercent) or 20
     local minimumProfit = math.max(1, tonumber(settings.minimumProfitCopper) or 1)
     local minimumSamples = tonumber(settings.minMarketSamples) or 2
@@ -58,7 +57,7 @@ function AHT.Opportunities:Build()
         if fresh and current and market and market > 0 and confidenceSamples >= minimumSamples then
             local discount = (1 - current / market) * 100
             if discount >= threshold then
-                local ahNet = math.floor(market * (1 - cut))
+                local ahNet = market - AHT.Calculator:AuctionCut(market)
                 local vendor = VendorSellPrice(itemID)
                 local vendorProfit = vendor and vendor - current or nil
                 local ahProfit = ahNet - current
@@ -120,7 +119,7 @@ function AHT.Opportunities:Build()
             local vendor = VendorSellPrice(itemID)
             local craft = craftCosts[itemID]
             local costBasis = craft and craft.cost or nil
-            local sellNet = math.floor(current * (1 - cut))
+            local sellNet = current - AHT.Calculator:AuctionCut(current)
             local sellProfit = costBasis and (sellNet - costBasis) or nil
             local premium = market and market > 0 and (current / market - 1) * 100 or nil
             local aboveMarket = premium and confidenceSamples >= minimumSamples and premium >= threshold

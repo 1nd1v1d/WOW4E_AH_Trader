@@ -30,11 +30,11 @@ function AHT.AH:IsReady()
     return true
 end
 
-function AHT.AH:SchedulePump()
+function AHT.AH:SchedulePump(delay)
     if self.pumpScheduled then return end
     self.pumpScheduled = true
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.1, function()
+        C_Timer.After(delay or 0, function()
             self.pumpScheduled = false
             self:Pump()
         end)
@@ -177,7 +177,7 @@ end
 function AHT.AH:Pump()
     if self.active then return end
     if #self.queue == 0 then return end
-    if AHT.Buyer and AHT.Buyer.pending and AHT.Buyer.pending.state ~= "refreshing" then self:SchedulePump() return end
+    if AHT.Buyer and AHT.Buyer.pending and AHT.Buyer.pending.state ~= "refreshing" then self:SchedulePump(0.1) return end
     if not AHT.AHOpen then
         while #self.queue > 0 do
             local operation = table.remove(self.queue, 1)
@@ -186,7 +186,7 @@ function AHT.AH:Pump()
         return
     end
     if not self:IsReady() then
-        self:SchedulePump()
+        self:SchedulePump(0.1)
         return
     end
 
@@ -317,7 +317,11 @@ function AHT.AH:CollectItemResults(operation)
             if quantity > 0 and buyout > 0 and not IsOwned(info) then
                 count = count + 1
                 totalQuantity = totalQuantity + quantity
-                table.insert(prices, math.floor(buyout / quantity))
+                -- Forever reports quantity > 1 for non-stackable items (saved data: recipe, quantity 5,
+                -- buyout 199950 = per auction). Only a real stack's buyout is split per unit.
+                local stackCount = tonumber((select(8, AHT:GetItemInfo(operation.target.itemID)))) or 1
+                local unitPrice = math.floor(buyout / (stackCount > 1 and quantity or 1))
+                for _ = 1, math.min(quantity, 50) do table.insert(prices, unitPrice) end
                 table.insert(results, {
                     kind = "item",
                     itemID = operation.target.itemID,
@@ -326,7 +330,7 @@ function AHT.AH:CollectItemResults(operation)
                     auctionID = info.auctionID,
                     quantity = quantity,
                     buyoutAmount = buyout,
-                    unitPrice = math.floor(buyout / quantity),
+                    unitPrice = unitPrice,
                     owners = info.owners,
                     timeLeft = info.timeLeft,
                     containsOwnerItem = info.containsOwnerItem,

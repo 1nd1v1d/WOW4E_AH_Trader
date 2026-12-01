@@ -19,6 +19,30 @@ for entry in entries:
 lua.execute((root / "Tests" / "Behavior.lua").read_text(encoding="utf-8-sig"))
 lua.execute((root / "Tests" / "Compatibility.lua").read_text(encoding="utf-8-sig"))
 
+# Keep fee edge cases isolated from the persistence/restart fixtures below.
+fees = LuaRuntime(unpack_returned_tuples=True)
+fees.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
+for entry in entries:
+    fees.execute((root / entry).read_text(encoding="utf-8-sig"))
+fees.execute("WOW4E_AHT_DB = {}; assert(WOW4E_AHT:Initialize()); TEST.Flush()")
+fees.execute((root / "Tests" / "Fees.lua").read_text(encoding="utf-8-sig"))
+
+# Sniping fixtures must not alter the persistence/restart or fee scenarios.
+sniping = LuaRuntime(unpack_returned_tuples=True)
+sniping.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
+for entry in entries:
+    sniping.execute((root / entry).read_text(encoding="utf-8-sig"))
+sniping.execute("WOW4E_AHT_DB = {}; assert(WOW4E_AHT:Initialize()); TEST.Flush()")
+sniping.execute((root / "Tests" / "Sniping.lua").read_text(encoding="utf-8-sig"))
+
+# Browse pagination and scan timing use an independent AH/server scenario.
+scanning = LuaRuntime(unpack_returned_tuples=True)
+scanning.execute((root / "Tests" / "WoWMock.lua").read_text(encoding="utf-8-sig"))
+for entry in entries:
+    scanning.execute((root / entry).read_text(encoding="utf-8-sig"))
+scanning.execute("WOW4E_AHT_DB = {}; assert(WOW4E_AHT:Initialize()); TEST.Flush()")
+scanning.execute((root / "Tests" / "Scanning.lua").read_text(encoding="utf-8-sig"))
+
 # WoW does not preserve table aliases across serialization: mimic its emitted
 # Lua literals and initialize a completely fresh interpreter, not the old table.
 serialization_code = """

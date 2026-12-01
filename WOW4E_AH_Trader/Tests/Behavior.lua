@@ -249,6 +249,45 @@ test("all dialogs and recipe detail work with >3 reagents", function()
     AHT.UI:CreateAHRecipePanel(); AHT.UI.ahRecipePanel:Show(); TEST.Click(AHT.UI.ahRecipePanel.close); assert(AHT.UI.frame:IsShown())
     for _, window in pairs(AHT.UI.dialogs) do equal(window.ahtOpaqueBackground.color[1], 0); equal(window.ahtOpaqueBackground.color[4], 1) end
 end)
+test("history uses equal day slots regardless of scan time and preserves missing days", function()
+    local originalGet, originalNow = AHT.Store.Get, TEST.now
+    local key = "history-layout-test"
+    AHT.Store.Get = function() return {}, key end
+    local today = math.floor(TEST.now / 86400)
+    TEST.now = today * 86400 + 12 * 3600
+    for _, days in ipairs({ 30, 7 }) do
+        local firstDay = today - days + 1
+        local offsets = { 0, 1, 2, days - 3, days - 2, days - 1 }
+        local entries = { { t = firstDay * 86400 - 1, p = 99999 } }
+        for i, offset in ipairs(offsets) do
+            entries[#entries + 1] = { t = (firstDay + offset) * 86400 + (i % 2 == 0 and 3600 or 23 * 3600), p = i * 1000 }
+        end
+        AHT.DB.dailyHistory[key] = entries
+        AHT.UI:ShowHistory({ itemID = 100, name = "Test" }, days)
+        local history = AHT.UI.dialogs.history
+        local slotWidth = 570 / days
+        equal(#AHT.Commerce:PriceHistory(100, nil, days), #offsets)
+        for i, offset in ipairs(offsets) do
+            local bar, button = history.bars[i], history.barButtons[i]
+            assert(math.abs(bar.point[2] - (offset * slotWidth + 2)) < 0.001)
+            assert(math.abs(bar.width - (slotWidth - 4)) < 0.001)
+            assert(bar.point[2] + bar.width <= 570)
+            equal(button.point[2], bar.point[2]); equal(button.width, bar.width); equal(button.height, bar.height)
+            equal(button.historyPoint.t, entries[i + 1].t)
+        end
+        local firstX = history.bars[1].point[2]
+        TEST.now = TEST.now + 3600
+        AHT.UI:ShowHistory({ itemID = 100, name = "Test" }, days)
+        equal(history.bars[1].point[2], firstX)
+    end
+    AHT.DB.dailyHistory[key] = {}
+    AHT.UI:ShowHistory({ itemID = 100, name = "Test" }, 7)
+    for _, bar in ipairs(AHT.UI.dialogs.history.bars) do assert(not bar:IsShown()) end
+    for _, button in ipairs(AHT.UI.dialogs.history.barButtons) do assert(not button:IsShown()) end
+    AHT.DB.dailyHistory[key] = nil
+    AHT.Store.Get, TEST.now = originalGet, originalNow
+end)
+
 test("search changes coalesce into one refresh", function()
     TEST.Flush(); local count = 0; local original = AHT.UI.Refresh
     AHT.UI.Refresh = function(self, ...) count = count + 1; return original(self, ...) end

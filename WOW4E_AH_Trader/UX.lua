@@ -33,6 +33,24 @@ local function Money(value)
     return AHT:FormatMoneyPlain(value)
 end
 
+function UI:SaleRiskLines(risk)
+    if not risk then return {} end
+    local function Amount(value) return value ~= nil and Money(value) or "unbekannt" end
+    local hours = ({ 2, 8, 24 })[risk.duration] or 8
+    local basis = risk.profit ~= nil and "Gewinn" or "Nettoerlös (Kosten unbekannt)"
+    return {
+        string.format("Verkaufsrisiko: %d Stück / %d Stunden / eine Auktion", risk.quantity, hours),
+        "Verkaufsabzug: " .. Amount(risk.auctionCut) .. " | Nettoerlös: " .. Amount(risk.netIncome),
+        "Kaution vorab: " .. Amount(risk.deposit) .. " (bei Verkauf zurück; bei Ablauf/Abbruch verloren)",
+        basis .. " bei direktem Verkauf: " .. Amount(risk.profit or risk.netIncome),
+        basis .. " nach 1 / 2 Fehlversuchen, danach Verkauf: " .. Amount(risk.afterOneFailure) .. " / " .. Amount(risk.afterTwoFailures),
+    }
+end
+
+function UI:AddSaleRiskTooltip(risk)
+    for _, line in ipairs(self:SaleRiskLines(risk)) do GameTooltip:AddLine(line, 0.85, 0.8, 0.6, true) end
+end
+
 local function Opaque(frame)
     if not frame.ahtOpaqueBackground then frame.ahtOpaqueBackground = frame:CreateTexture(nil, "BACKGROUND", nil, -8) end
     frame.ahtOpaqueBackground:SetAllPoints(frame)
@@ -265,7 +283,7 @@ function UI:CreateRow(index)
 end
 
 local moneyKeys = { costPerOutput = true, salePrice = true, profitPerOutput = true, ingredientCost = true,
-    profit = true, currentPrice = true, marketValue = true, averagePrice = true, spent = true }
+    profit = true, currentPrice = true, marketValue = true, averagePrice = true, spent = true, resalePrice = true }
 local percentKeys = { margin = true, discount = true, marketTrendPercent = true, priceChangePercent = true }
 
 function UI:RenderVisibleRows()
@@ -321,10 +339,11 @@ function UI:RenderVisibleRows()
                         if result.kind == "material" and result.nameNeedsCache then
                             self:RequestItemName(result.itemID)
                         end
-                        value = (result.isWatched and "* " or "") .. (result.side == "buy" and "Kauf: " or result.side == "sell" and "Verkauf: " or "") .. tostring(result.name or "?")
+                    value = (result.isWatched and "* " or "") .. (result.isSnipe and "" or result.side == "buy" and "Kauf: " or result.side == "sell" and "Verkauf: " or "") .. tostring(result.name or "?")
                     elseif moneyKeys[column.key] then value = Money(value)
                     elseif percentKeys[column.key] then value = value and string.format("%+.1f%%", value) or "-"
-                    elseif column.key == "updatedAt" then
+                elseif column.key == "confidence" then value = string.format("%d/100", value or 0)
+                elseif column.key == "updatedAt" then
                         local age = value and math.max(0, AHT:Now() - value)
                         value = age and (age < 3600 and string.format("%d Min.", math.floor(age / 60)) or string.format("%.1f Std.", age / 3600)) or "-"
                     elseif column.key == "materialScanAt" then
@@ -466,7 +485,7 @@ function UI:ShowResetMarket(fullReset)
 end
 
 function UI:ShowSettings()
-    local frame = self:Window("settings", "AH Trader - Einstellungen", 490, 475)
+    local frame = self:Window("settings", "AH Trader - Einstellungen", 490, 579)
     local fields = {
         { "minMarginPercent", "Mindestmarge (%)", 0, 10000 }, { "budgetCopper", "Auftragsbudget (Kupfer; 0 = Goldbestand)", 0, 1000000000000 },
         { "productionPriceSlippagePercent", "Preistoleranz (%)", 0, 100 }, { "maxPriceAgeSeconds", "Max. Preisalter (Sekunden)", 60, 2592000 },
@@ -475,6 +494,8 @@ function UI:ShowSettings()
         { "productionSuggestionCap", "Mengenprüfung bis Herstellvorgänge", 1, 1000 },
         { "averageHalfLifeSeconds", "Historie: Halbwertszeit (Sekunden)", 3600, 2592000 },
         { "marketTrimPercent", "Historie: Ausreißer-Trim (%)", 0, 40 },
+        { "dealThresholdPercent", "Schnäppchen: Rabatt mindestens (%)", 1, 99 },
+        { "sniperMaxAgeSeconds", "Sniping: Preisalter max. (Sekunden)", 60, 86400 },
     }
     frame.fields = frame.fields or {}
     for i, field in ipairs(fields) do
@@ -487,6 +508,11 @@ function UI:ShowSettings()
         end
         entry.box:SetText(tostring(AHT.DB.settings[field[1]]))
     end
+    frame.protect = frame.protect or CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    frame.protect:SetSize(26, 26); frame.protect:SetPoint("BOTTOMLEFT", 14, 119)
+    frame.protect:SetChecked(AHT.DB.settings.protectOneFailedAuction == true)
+    frame.protectLabel = frame.protectLabel or Text(frame, "Verkaufsminimum: einen Fehlversuch einkalkulieren", 420)
+    frame.protectLabel:SetPoint("LEFT", frame.protect, "RIGHT", 4, 0)
     frame.strategy = frame.strategy or Button(frame, "", 160)
     frame.strategy:SetPoint("BOTTOMLEFT", 16, 83)
     frame.strategy:SetText(AHT.DB.settings.sellStrategy == "match" and "Preis angleichen" or "Unterbieten (1c)")
@@ -498,7 +524,7 @@ function UI:ShowSettings()
     frame.adapter:SetPoint("LEFT", frame.strategy, "RIGHT", 10, 0)
     frame.adapter:SetText("Auctionator-Fallback: " .. (AHT.DB.settings.useAuctionator and "an" or "aus"))
     frame.adapter:SetScript("OnClick", function() AHT.DB.settings.useAuctionator = not AHT.DB.settings.useAuctionator; self:ShowSettings() end)
-    frame.note = frame.note or Text(frame, "Marge = Gewinn / Materialwert. Kaution bleibt als gebundenes Gold separat. Ohne Nachfrageprognose.", 450)
+    frame.note = frame.note or Text(frame, "Kaution wird bei Verkauf erstattet; bei Ablauf/Abbruch verloren. Unbekannte Kaution verhindert das Posten.", 450)
     frame.note:SetPoint("BOTTOMLEFT", 16, 48)
     frame.save = frame.save or Button(frame, "Speichern", 140)
     frame.save:SetPoint("BOTTOMLEFT", 16, 14)
@@ -507,6 +533,7 @@ function UI:ShowSettings()
             local value = tonumber(frame.fields[i].box:GetText())
             if value then AHT.DB.settings[field[1]] = math.max(field[3], math.min(field[4], value)) end
         end
+        AHT.DB.settings.protectOneFailedAuction = frame.protect:GetChecked() == true
         AHT.Store:Save(); frame:Hide(); AHT:Refresh()
     end)
     frame.resetMarket = frame.resetMarket or Button(frame, "Addon komplett zurücksetzen", 250, function() self:ShowResetAddon() end)
@@ -614,7 +641,11 @@ function UI:ShowHistory(result, days)
         line:SetColorTexture(shade, shade, shade, alpha)
         line:Show()
     end
-    local cutoff = AHT:Now() - days * 86400
+    -- Match Store's daily buckets so scan times cannot change bar spacing.
+    local firstDay = math.floor(AHT:Now() / 86400) - days + 1
+    local cutoff = firstDay * 86400
+    local slotWidth = plotWidth / days
+    local barWidth = slotWidth - 4
     for i, point in ipairs(points) do
         local bar = frame.bars[i] or frame.graph:CreateTexture(nil, "ARTWORK")
         frame.bars[i] = bar
@@ -642,8 +673,7 @@ function UI:ShowHistory(result, days)
             frame.barButtons[i] = button
         end
         bar:ClearAllPoints()
-        local x = math.max(0, (point.t - cutoff) / (days * 86400)) * plotWidth
-        local barWidth = math.max(3, 500 / days)
+        local x = (math.floor(point.t / 86400) - firstDay) * slotWidth + 2
         local barHeight = 4 + (point.p - scaleMinimum) / scaleSpan * plotHeight
         bar:SetPoint("BOTTOMLEFT", x, 0)
         bar:SetSize(barWidth, barHeight)
@@ -751,7 +781,9 @@ function UI:Create()
         end
         self:Dropdown(self.professionButton, options)
     end)
-    self.opportunityDirectionButton:SetScript("OnClick", function() self:Dropdown(self.opportunityDirectionButton, {
+    self.opportunityDirectionButton:SetScript("OnClick", function()
+        if self.viewMode == "sniping" then self:ShowFilters({ key = "confidence", label = "Konfidenz (0–100)" }); return end
+        self:Dropdown(self.opportunityDirectionButton, {
         { label = "Alle Chancen", action = function() self.opportunityDirection = "all" end },
         { label = "Kaufchancen", action = function() self.opportunityDirection = "buy" end },
         { label = "Verkaufschancen", action = function() self.opportunityDirection = "sell" end },
@@ -767,6 +799,7 @@ function UI:Create()
     self.moreButton:SetScript("OnClick", function() self:Dropdown(self.moreButton, {
         { label = "Einkaufslisten", action = function() self:ShowLists() end },
         { label = "Verkauf vorbereiten", action = function() self:ShowSellingWorkspace() end },
+        { label = "Kandidaten detailliert prüfen", action = function() AHT.Scanner:StartCandidateDetails() end },
         { label = "Einstellungen", action = function() self:ShowSettings() end },
         { label = "Addon komplett zurücksetzen", action = function() self:ShowResetAddon() end },
         { label = "Spalten auswählen", action = function() self:ShowColumnOptions() end },
@@ -806,7 +839,7 @@ end
 
 function UI:UpgradeTabs()
     local definitions = { { "recipeButton", "recipes", "Herstellen", 112 }, { "matsButton", "materials", "Markt", 88 },
-        { "watchButton", "watched", "Beobachten", 112 } }
+        { "watchButton", "watched", "Beobachten", 112 }, { "sniperButton", "sniping", "Sniping", 88 } }
     for _, definition in ipairs(definitions) do
         local button = self[definition[1]]
         button:SetText(definition[3])
@@ -828,7 +861,8 @@ function UI:RefreshControls()
     if self.opportunityMinimumButton then
         local conditions = (self.numericFilters or {}).columns or {}
         local minimum = conditions.discount and conditions.discount.min or self.minimumOpportunityPercent or 0
-        self.opportunityMinimumButton:SetText(string.format("Vorteil >= %.0f%%", minimum))
+        if self.viewMode == "sniping" then minimum = math.max(minimum, tonumber(AHT.DB.settings.dealThresholdPercent) or 20) end
+        self.opportunityMinimumButton:SetText(string.format(self.viewMode == "sniping" and "Rabatt >= %.0f%%" or "Vorteil >= %.0f%%", minimum))
     end
     if self.filterButton and self.viewMode == "materials" then
         self.filterButton:SetText(({
@@ -1244,9 +1278,9 @@ function UI:ShowSellingWorkspace(result)
         g:SetPoint("LEFT", frame.gold, "RIGHT", 3, 0); s:SetPoint("LEFT", frame.silver, "RIGHT", 3, 0); c:SetPoint("LEFT", frame.copper, "RIGHT", 3, 0)
         frame.duration = 2
         frame.durationButton = Button(frame, "8 Stunden", 125, function() self:Dropdown(frame.durationButton, {
-            { label = "2 Stunden", action = function() frame.duration = 1; frame.durationButton:SetText("2 Stunden"); frame.confirm:Disable() end },
-            { label = "8 Stunden", action = function() frame.duration = 2; frame.durationButton:SetText("8 Stunden"); frame.confirm:Disable() end },
-            { label = "24 Stunden", action = function() frame.duration = 3; frame.durationButton:SetText("24 Stunden"); frame.confirm:Disable() end },
+            { label = "2 Stunden", action = function() frame.duration = 1; frame.durationButton:SetText("2 Stunden"); frame.plan = nil; frame.confirm:Disable(); self:RenderSellDetails() end },
+            { label = "8 Stunden", action = function() frame.duration = 2; frame.durationButton:SetText("8 Stunden"); frame.plan = nil; frame.confirm:Disable(); self:RenderSellDetails() end },
+            { label = "24 Stunden", action = function() frame.duration = 3; frame.durationButton:SetText("24 Stunden"); frame.plan = nil; frame.confirm:Disable(); self:RenderSellDetails() end },
         }) end)
         frame.durationButton:SetPoint("TOPLEFT", 300, -200)
         frame.refresh = Button(frame, "Angebote prüfen", 150, function() self:RefreshSellPreview() end)
@@ -1255,8 +1289,7 @@ function UI:ShowSellingWorkspace(result)
         frame.history:SetPoint("LEFT", frame.refresh, "RIGHT", 10, 0)
         frame.confirm = Button(frame, "Auktion erstellen", 170, function()
             if not frame.result or not frame.plan then return end
-            local plan, reason = AHT.Poster:BuildPlan(frame.result, frame.quantity:GetText(), frame.duration, self:SellInputPrice())
-            if not plan then frame.status:SetText(AHT:ErrorText(reason)); frame.confirm:Disable(); return end
+            local plan = frame.plan
             plan.onPosted = function(posted)
                 frame.quantity:SetText(tostring(math.max(1, posted.remainingQuantity)))
                 frame.status:SetText(posted.remainingQuantity > 0 and ("Auktion bestätigt. Noch " .. posted.remainingQuantity .. " Stück: nächste Auktion separat prüfen und erstellen.") or "Auktion bestätigt. Dies ist eine Postinghistorie, kein Verkaufsnachweis.")
@@ -1279,7 +1312,7 @@ function UI:ShowSellingWorkspace(result)
         frame.posted:SetPoint("LEFT", frame.current, "RIGHT", 10, 0)
         frame.detailMode = "current"
         for _, input in ipairs({ frame.quantity, frame.gold, frame.silver, frame.copper }) do
-            input:SetScript("OnTextChanged", function() frame.confirm:Disable(); frame.plan = nil end)
+            input:SetScript("OnTextChanged", function() frame.confirm:Disable(); frame.plan = nil; self:RenderSellDetails() end)
         end
         frame.bagScroll:HookScript("OnVerticalScroll", function() self:RenderSellBags() end)
     end
@@ -1305,10 +1338,13 @@ function UI:SelectSellItem(result)
     local frame = self.postDialog
     frame.result, frame.offers, frame.plan = result, nil, nil
     frame.itemTitle:SetText(result.name or AHT:GetItemInfo(result.output.itemID) or tostring(result.output.itemID))
-    local recommendation = AHT.Poster:RecommendPrice(result)
+    local stacks, total = AHT.Poster:GetStock(result.output.itemID)
+    local recommendation = AHT.Poster:RecommendPrice(result, math.max(1, total), frame.duration)
+    if recommendation.riskFloorUnknown and stacks[1] then
+        recommendation = AHT.Poster:RecommendPrice(result, stacks[1].quantity, frame.duration)
+    end
     local price = recommendation and recommendation.recommendedPrice or 0
     frame.gold:SetText(tostring(math.floor(price / 10000))); frame.silver:SetText(tostring(math.floor(price % 10000 / 100))); frame.copper:SetText(tostring(price % 100))
-    local _, total = AHT.Poster:GetStock(result.output.itemID)
     frame.quantity:SetText(tostring(math.max(1, total)))
     frame.confirm:Disable(); frame.status:SetText("Aktuelle Konkurrenz mit Angebote prüfen abrufen. Keine automatische Auktion.")
     self:RenderSellingWorkspace()
@@ -1318,16 +1354,21 @@ function UI:RefreshSellPreview()
     local frame = self.postDialog
     if not frame.result then return end
     if AHT.Buyer.pending or AHT.Scanner.running or AHT.Scanner.marketDiscovery then frame.status:SetText(AHT:ErrorText("purchase_in_progress")); return end
+    frame.plan = nil; self:RenderSellDetails()
     frame.confirm:Disable(); frame.refresh:Disable(); frame.status:SetText("Aktuelle Konkurrenz wird geprüft...")
     AHT.Poster:RefreshPrice(frame.result, function(recommendation, reason)
         frame.refresh:Enable()
         if reason then frame.status:SetText(AHT:ErrorText(reason)); return end
         frame.offers = AHT.AH.lastResults and AHT.AH.lastResults[tostring(frame.result.output.itemID)] or {}
-        local plan, errorMessage = AHT.Poster:BuildPlan(frame.result, frame.quantity:GetText(), frame.duration, self:SellInputPrice())
+        local plan, errorMessage, priceFloor = AHT.Poster:BuildPlan(frame.result, frame.quantity:GetText(), frame.duration, self:SellInputPrice())
         frame.plan = plan
-        if not plan then frame.status:SetText(AHT:ErrorText(errorMessage)); return end
-        frame.status:SetText(string.format("Ziel %d Stück | %d Einzelpost(s) | Dieser Klick: %d Stück\nNettoerlös %s | Kaution %s | Danach noch %d Stück", plan.requestedQuantity, plan.posts, plan.quantity, Money(plan.netIncome), Money(plan.deposit), plan.remainingQuantity))
-        frame.confirm:Enable(); self:RenderSellingWorkspace()
+        if not plan then
+            frame.status:SetText(AHT:ErrorText(errorMessage) .. (priceFloor and (" Mindestens " .. Money(priceFloor) .. " pro Stück.") or ""))
+            return
+        end
+        frame.status:SetText(string.format("Ziel %d Stück | %d Einzelpost(s) | Dieser Klick: %d Stück\nKaution gesamt %s | Dieser Klick %s | Danach %d Stück", plan.requestedQuantity, plan.posts, plan.quantity,
+            plan.totalDeposit ~= nil and Money(plan.totalDeposit) or "unbekannt", plan.deposit ~= nil and Money(plan.deposit) or "unbekannt", plan.remainingQuantity))
+        frame.confirm:SetEnabled(plan.deposit ~= nil); self:RenderSellingWorkspace()
     end)
 end
 
@@ -1343,11 +1384,16 @@ function UI:RenderSellingWorkspace()
     frame.bagItems = items; frame.bagContent:SetHeight(math.max(480, #items * 28))
     self:RenderSellBags()
     if frame.result then
-        local recommendation = AHT.Poster:RecommendPrice(frame.result)
+        local recommendation = AHT.Poster:RecommendPrice(frame.result, tonumber(frame.quantity:GetText()), frame.duration, frame.plan and frame.plan.totalDeposit)
+        if frame.plan then
+            recommendation.floor = frame.plan.priceFloor
+            recommendation.riskFloorUnknown = AHT.DB.settings.protectOneFailedAuction and frame.plan.totalDeposit == nil
+            if recommendation.recommendedPrice then recommendation.recommendedPrice = math.max(recommendation.recommendedPrice, recommendation.floor) end
+        end
         local _, stock = AHT.Poster:GetStock(frame.result.output.itemID)
         frame.summary:SetText(string.format("Aktuell %s | Marktwert %s | Empfehlung %s%s\nTaschenbestand %d | Eigenes Minimum %s%s",
             Money(recommendation.currentPrice), Money(recommendation.marketValue), Money(recommendation.recommendedPrice), recommendation.estimateOnly and " (nur historische Orientierung)" or "",
-            stock, Money(recommendation.floor), recommendation.outlier and " | Achtung: auffällig niedriger Mindestpreis" or ""))
+            stock, Money(recommendation.floor), recommendation.riskFloorUnknown and " | Absicherung: Kaution unbekannt" or (recommendation.outlier and " | Achtung: auffällig niedriger Mindestpreis" or "")))
     end
     self:RenderSellDetails()
 end
@@ -1373,6 +1419,13 @@ function UI:RenderSellDetails()
     local frame = self.postDialog
     if not frame or not frame.details then return end
     local lines = {}
+    if frame.plan then
+        for index, part in ipairs(frame.plan.parts) do
+            table.insert(lines, "Teilauktion " .. index .. (index == 1 and " (dieser Klick)" or " (später separat prüfen)"))
+            for _, line in ipairs(self:SaleRiskLines(part)) do table.insert(lines, line) end
+        end
+        table.insert(lines, "Fehlversuche sind Szenarien, keine Verkaufsprognose. Alle Beträge gelten für die jeweilige Teilauktion.")
+    end
     if frame.detailMode == "posted" then
         table.insert(lines, "Eigene erstellte Auktionen - keine bestätigten Verkäufe")
         for i = #AHT.DB.postingHistory, 1, -1 do

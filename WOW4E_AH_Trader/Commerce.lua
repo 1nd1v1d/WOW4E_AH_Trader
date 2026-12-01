@@ -219,7 +219,7 @@ function AHT.Commerce:PriceHistory(itemID, itemKey, days)
     local record, key = AHT.Store:Get(itemID, itemKey)
     if not record then record, key = AHT.Store:GetByItemID(itemID) end
     local points = {}
-    local cutoff = AHT:Now() - math.max(1, days or 30) * 86400
+    local cutoff = (math.floor(AHT:Now() / 86400) - math.max(1, days or 30) + 1) * 86400
     for _, entry in ipairs(key and AHT.DB.dailyHistory[key] or {}) do
         if entry.t and entry.t >= cutoff and entry.p and entry.p > 0 then table.insert(points, { t = entry.t, p = entry.p, scans = entry.n }) end
     end
@@ -241,6 +241,9 @@ local errors = {
     price_missing = "Ein aktueller Stückpreis fehlt.",
     price_below_floor = "Der Preis liegt unter deinem Verkaufsminimum.",
     sale_refresh_required = "Aktuelle Angebote vor dem Posten erneut prüfen.",
+    commodity_status_unknown = "Der Auktionstyp ist noch unbekannt. Itemdaten laden und erneut prüfen.",
+    deposit_unknown = "Kaution unbekannt. Vor dem Posten erneut prüfen.",
+    deposit_changed = "Die Kaution ist gestiegen. Vorschau erneut prüfen.",
     auctionator_missing = "Auctionator mit öffentlicher API v1 ist nicht geladen.",
     list_name_missing = "Bitte einen Listennamen eingeben.",
     shopping_list_empty = "Die Liste enthält keine im Auktionshaus kaufbaren Materialien.",

@@ -201,6 +201,17 @@ local OPPORTUNITY_COLUMNS = {
     { key = "profit", label = "Netto", width = 160 },
 }
 
+local SNIPING_COLUMNS = {
+    { key = "name", label = "Schnäppchen", width = 200 },
+    { key = "currentPrice", label = "Kauf/Stk", width = 100 },
+    { key = "resalePrice", label = "Ziel/Stk", width = 100 },
+    { key = "discount", label = "Rabatt", width = 75 },
+    { key = "profit", label = "Potenzial/Stk", width = 110 },
+    { key = "confidence", label = "Konfidenz", width = 90 },
+    { key = "marketSamples", label = "Tage", width = 55 },
+    { key = "updatedAt", label = "Alter", width = 75 },
+}
+
 local ORDER_COLUMNS = {
     { key = "name", label = "Herstellungsauftrag", width = 260 },
     { key = "crafts", label = "Anzahl", width = 80 },
@@ -259,6 +270,10 @@ local VIEW_INFO = {
     watched = {
         title = "Beobachten",
         help = "Eigene Itemliste. Markiere Items und starte einen gezielten AH-Scan.",
+    },
+    sniping = {
+        title = "Sniping",
+        help = "Schnäppchen im gesamten erfassten AH. Konfidenz 0–100: Preisschätzung, keine gemessene Verkaufswahrscheinlichkeit.",
     },
     reputation = {
         title = "Ruf",
@@ -329,6 +344,7 @@ function AHT.UI:UpdateNavigation()
         recipes = self.recipeButton,
         materials = self.matsButton,
         watched = self.watchButton,
+        sniping = self.sniperButton,
     }
     for viewMode, button in pairs(primary) do
         if button and button.GetFontString then
@@ -354,11 +370,13 @@ end
 function AHT.UI:RefreshControls()
     local materials = self.viewMode == "materials"
     local watched = self.viewMode == "watched"
+    local sniping = self.viewMode == "sniping"
     local recipes = self.viewMode == "recipes" or self.viewMode == "transmute"
     local searchable = self.viewMode == "recipes"
         or self.viewMode == "transmute"
         or self.viewMode == "materials"
         or watched
+        or sniping
     if self.searchLabel then
         if searchable then self.searchLabel:Show() else self.searchLabel:Hide() end
     end
@@ -384,12 +402,16 @@ function AHT.UI:RefreshControls()
         self.professionButton:SetText(self.professionFilter or "Alle Berufe")
     end
     if self.opportunityDirectionButton then
-        if materials and self.marketFilter == "opportunities" then self.opportunityDirectionButton:Show() else self.opportunityDirectionButton:Hide() end
+        if sniping or (materials and self.marketFilter == "opportunities") then self.opportunityDirectionButton:Show() else self.opportunityDirectionButton:Hide() end
         local labels = { all = "Alle Chancen", buy = "Nur Kauf", sell = "Nur Verkauf" }
         self.opportunityDirectionButton:SetText(labels[self.opportunityDirection] or labels.all)
+        if sniping then
+            local columns = (self.numericFilters or {}).columns or {}
+            self.opportunityDirectionButton:SetText(string.format("Konfidenz >= %.0f", columns.confidence and columns.confidence.min or 0))
+        end
     end
     if self.opportunityMinimumButton then
-        if materials and self.marketFilter == "opportunities" then self.opportunityMinimumButton:Show() else self.opportunityMinimumButton:Hide() end
+        if sniping or (materials and self.marketFilter == "opportunities") then self.opportunityMinimumButton:Show() else self.opportunityMinimumButton:Hide() end
         self.opportunityMinimumButton:SetText(string.format("Vorteil >= %d%%", self.minimumOpportunityPercent or 0))
     end
     local canAddItems = watched or (materials and self.marketFilter ~= "opportunities")
@@ -403,11 +425,14 @@ function AHT.UI:RefreshControls()
     if self.materialAdd then
         if canAddItems then self.materialAdd:Show() else self.materialAdd:Hide() end
     end
+    if self.materialRemove then
+        if watched then self.materialRemove:Show() else self.materialRemove:Hide() end
+    end
     if self.scanButton then
-        local scanView = recipes or materials or watched
+        local scanView = recipes or materials or watched or sniping
         if scanView then
             self.scanButton:Show()
-            self.scanButton:SetText(recipes and "Rezepte scannen" or materials and "AH scannen" or "Items scannen")
+            self.scanButton:SetText(recipes and "Rezepte scannen" or (materials or sniping) and "AH scannen" or "Items scannen")
         else
             self.scanButton:Hide()
         end
@@ -663,8 +688,12 @@ function AHT.UI:Create()
     self.watchButton:SetPoint("LEFT", self.matsButton, "RIGHT", 8, 0)
     self.watchButton:SetScript("OnClick", function() self:SetView("watched") end)
 
+    self.sniperButton = Button(self.frame, nil, "Sniping", 88, 24)
+    self.sniperButton:SetPoint("LEFT", self.watchButton, "RIGHT", 8, 0)
+    self.sniperButton:SetScript("OnClick", function() self:SetView("sniping") end)
+
     self.moreButton = Button(self.frame, nil, "Mehr", 70, 24)
-    self.moreButton:SetPoint("LEFT", self.watchButton, "RIGHT", 8, 0)
+    self.moreButton:SetPoint("LEFT", self.sniperButton, "RIGHT", 8, 0)
 
     self.scanButton = Button(self.frame, nil, "Scannen", 120, 24)
     self.scanButton:SetPoint("TOPRIGHT", -18, -70)
@@ -678,7 +707,7 @@ function AHT.UI:Create()
             else
                 AHT.Scanner:Start(targets, "selected_recipes")
             end
-        elseif self.viewMode == "materials" then
+        elseif self.viewMode == "materials" or self.viewMode == "sniping" then
             AHT.Scanner:StartMarketDiscovery()
         elseif self.viewMode == "watched" then
             local targets = AHT.Scanner:BuildSelectedWatchTargets()
@@ -782,11 +811,36 @@ function AHT.UI:Create()
         AddMaterialFromInput(box)
     end)
     self.materialInput:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
+    -- Shift-click on an item inserts its link into the focused input (the game only targets chat boxes).
+    if type(hooksecurefunc) == "function" and type(ChatEdit_InsertLink) == "function" then
+        hooksecurefunc("ChatEdit_InsertLink", function(link)
+            local box = self.materialInput
+            if type(link) == "string" and box and box:IsVisible() and box:HasFocus() then
+                box:Insert(link)
+            end
+        end)
+    end
 
     self.materialAdd = Button(self.frame, nil, "+ Mat", 75, 24)
     self.materialAdd:SetPoint("LEFT", self.materialInput, "RIGHT", 8, 0)
     self.materialAdd:SetScript("OnClick", function()
         AddMaterialFromInput(self.materialInput)
+    end)
+
+    -- Removes all checked items; without checkmarks, the selected row.
+    self.materialRemove = Button(self.frame, nil, "Löschen", 58, 24)
+    self.materialRemove:SetPoint("LEFT", self.materialAdd, "RIGHT", 4, 0)
+    self.materialRemove:SetScript("OnClick", function()
+        local selection = AHT.DB.ui and AHT.DB.ui.watchScanSelection or {}
+        local ids = {}
+        for key, checked in pairs(selection) do if checked then ids[#ids + 1] = key end end
+        local selected = self.selectedResult
+        if #ids == 0 and selected and selected.isWatched and selected.itemID then ids[1] = tostring(selected.itemID) end
+        if #ids == 0 then self:AddMessage("Markiere zuerst Items zum Löschen (Häkchen oder Zeile wählen).") return end
+        for _, id in ipairs(ids) do AHT.Store:RemoveMaterial(tonumber(id)) end
+        self.selectedResult, self.selectedKey = nil, nil
+        AHT:Print(#ids .. " Item(s) aus Beobachten entfernt.")
+        self:Refresh(true)
     end)
 
     self.materialLabel = Label(self.frame, "Material:", 62)
@@ -1483,6 +1537,7 @@ end
 
 function AHT.UI:GetActiveColumns()
     local source = (self.viewMode == "materials" or self.viewMode == "watched") and MATERIAL_COLUMNS
+        or self.viewMode == "sniping" and SNIPING_COLUMNS
         or self.viewMode == "opportunities" and OPPORTUNITY_COLUMNS
         or self.viewMode == "orders" and ORDER_COLUMNS or RECIPE_COLUMNS
     local columns = {}
@@ -1503,6 +1558,9 @@ function AHT.UI:EnsureSortColumn()
     end
     if self.viewMode == "materials" then
         self.sortColumn = self.marketFilter == "opportunities" and "discount" or "currentPrice"
+        self.sortAscending = false
+    elseif self.viewMode == "sniping" then
+        self.sortColumn = "confidence"
         self.sortAscending = false
     elseif self.viewMode == "opportunities" then
         self.sortColumn = "profit"
@@ -1564,7 +1622,7 @@ function AHT.UI:SetSort(column)
 end
 
 function AHT.UI:UpdateHeaders()
-    local tableMode = self.viewMode == "recipes" or self.viewMode == "transmute" or self.viewMode == "materials" or self.viewMode == "watched" or self.viewMode == "orders" or self.viewMode == "opportunities"
+    local tableMode = self.viewMode == "recipes" or self.viewMode == "transmute" or self.viewMode == "materials" or self.viewMode == "watched" or self.viewMode == "orders" or self.viewMode == "opportunities" or self.viewMode == "sniping"
     if not self.tableHeader then return end
     self:LayoutTable()
     self:UpdateScrollBounds(tableMode)
@@ -1803,9 +1861,19 @@ function AHT.UI:RefreshDetail()
         AddMetric("Vorteil", PercentText(result.discount))
         AddMetric("Netto", PriceText(result.profit or result.netIncome))
         AddMetric("ROI", PercentText(result.roi))
-        AddMetric("Angebot", result.quantity or 0)
+        AddMetric(result.isSnipe and "AH-Angebotsmenge" or "Angebot", result.isSnipe and (result.availableSupply or "?") or (result.quantity or 0))
         AddMetric("Samples", result.sampleCount or result.marketSamples or 0)
         AddMetric("Scanalter", ScanAgeText(result.updatedAt))
+        if result.isSnipe then
+            AddMetric("Wiederverkaufsziel/Stk", PriceText(result.resalePrice))
+            AddMetric("Konfidenz", string.format("%d/100", result.confidence))
+            AddMetric("Beobachtungstage", string.format("%d / %.1f effektiv", result.marketSamples, result.effectiveDays))
+            AddMetric("Verlaufstrend/Woche", PercentText(result.historyTrendPercent))
+            AddMetric("Historische Stützung", string.format("%.0f%% der gewichteten Tage", result.historySupport))
+            AddMetric("Letzter Vergleichstag", date("%d.%m.%Y", result.historyLatestAt))
+            table.insert(extraRows, { kind = "message", values = { "Potenzial nach AH-Gebühr bei Verkauf zum Zielpreis. Verlorene Kautionen kommen hinzu; Details im Hover." } })
+            table.insert(extraRows, { kind = "message", values = { "Konfidenz bewertet Preisdaten. Absatz, Verkaufsdauer und tatsächliche Nachfrage sind unbekannt." } })
+        end
         self.detailAction:SetText(result.side == "sell" and "Verkaufsplan" or "Kaufchance")
         searchable = result.itemID ~= nil
     elseif result.kind == "order" then
@@ -1967,6 +2035,10 @@ function AHT.UI:ShowRecipeContext(result, owner)
         GameTooltip:AddDoubleLine("Aktuell vs. Marktwert", snapshot and snapshot.trendPercent and string.format("%+.1f%%", snapshot.trendPercent) or "?", 0.78, 0.78, 0.78, 0.45, 0.85, 1)
     end
 
+    if output and output.itemID and self.AddSaleRiskTooltip then
+        self:AddSaleRiskTooltip(AHT.Calculator:SaleRisk(output.itemID, output.quantity or 1,
+            result.expectedSalePrice, result.complete and result.costPerOutput or nil))
+    end
     local halfLife = AHT.DB and AHT.DB.settings and tonumber(AHT.DB.settings.averageHalfLifeSeconds) or 604800
     local halfLifeDays = math.max(1, math.floor(halfLife / 86400 + 0.5))
     GameTooltip:AddLine(" ")
@@ -2006,22 +2078,37 @@ function AHT.UI:ShowOpportunityContext(result, owner)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     local selling = result.side == "sell"
-    GameTooltip:AddLine((selling and "Verkaufschance: " or "Kaufchance: ") .. (result.name or "Chance"), 1, 0.84, 0.35)
+    GameTooltip:AddLine((result.isSnipe and "Sniping: " or selling and "Verkaufschance: " or "Kaufchance: ") .. (result.name or "Chance"), 1, 0.84, 0.35)
     GameTooltip:AddLine("Shift+Linksklick: Item direkt im AH anzeigen", 0.62, 0.72, 0.95)
     GameTooltip:AddDoubleLine(selling and "Verkauf aktuell" or "Einkauf aktuell", result.currentPrice and AHT:FormatMoneyPlain(result.currentPrice) or "?", 1, 0.85, 0.35, 0.45, 0.85, 1)
     GameTooltip:AddDoubleLine("Marktwert", result.marketValue and AHT:FormatMoneyPlain(result.marketValue) or "?", 0.78, 0.78, 0.78, 0.45, 0.85, 1)
-    GameTooltip:AddDoubleLine("Altersgewichteter Ø", result.averagePrice and AHT:FormatMoneyPlain(result.averagePrice) or "?", 0.78, 0.78, 0.78, 0.45, 1, 0.45)
-    GameTooltip:AddDoubleLine("Preisänderung seit letztem Scan", result.priceChangePercent and string.format("%+.1f%%", result.priceChangePercent) or "noch kein Vergleich", 0.78, 0.78, 0.78, 0.45, 1, 0.45)
-    GameTooltip:AddDoubleLine("Aktuell vs. Marktwert", result.trendPercent and string.format("%+.1f%%", result.trendPercent) or "?", 0.78, 0.78, 0.78, 0.45, 0.85, 1)
+    if not result.isSnipe then
+        GameTooltip:AddDoubleLine("Altersgewichteter Ø", result.averagePrice and AHT:FormatMoneyPlain(result.averagePrice) or "?", 0.78, 0.78, 0.78, 0.45, 1, 0.45)
+        GameTooltip:AddDoubleLine("Preisänderung seit letztem Scan", result.priceChangePercent and string.format("%+.1f%%", result.priceChangePercent) or "noch kein Vergleich", 0.78, 0.78, 0.78, 0.45, 1, 0.45)
+        GameTooltip:AddDoubleLine("Aktuell vs. Marktwert", result.trendPercent and string.format("%+.1f%%", result.trendPercent) or "?", 0.78, 0.78, 0.78, 0.45, 0.85, 1)
+    end
     GameTooltip:AddDoubleLine(selling and (result.costBasis and "Gewinn pro Stück" or "Nettoerlös pro Stück") or "Potenzial pro Stück", AHT:FormatMoneyPlain(result.profit or result.netIncome or 0), 0.45, 1, 0.45, 0.45, 1, 0.45)
     GameTooltip:AddDoubleLine("ROI", string.format("%.1f%%", result.roi or 0), 0.78, 0.78, 0.78, 0.45, 1, 0.45)
+    if result.bestMethod == "AH" and self.AddSaleRiskTooltip then
+        local cost = result.side == "buy" and result.currentPrice or result.costBasis
+        self:AddSaleRiskTooltip(AHT.Calculator:SaleRisk(result.itemID, 1,
+            result.side == "buy" and (result.resalePrice or result.marketValue) or result.currentPrice, cost))
+    end
     GameTooltip:AddLine(string.format("%s %.1f%% | Empfehlung: %s", selling and "Aufschlag" or "Rabatt", result.discount or 0, result.bestMethod or "AH"), 0.78, 0.78, 0.78)
     if selling then
         GameTooltip:AddLine(string.format("Bestand (%d Figuren): Taschen %d | Banken %s", result.characterCount or 1, result.stockBags or 0, result.bankKnown and tostring(result.stockBank or 0) or "?"), 0.62, 0.72, 0.95)
     else
         GameTooltip:AddLine(string.format("AH-Angebotsmenge: %s / %s Listings (nicht Kaufmenge)", tostring(result.availableSupply or "?"), tostring(result.listingCount or "?")), 0.62, 0.72, 0.95)
     end
-    GameTooltip:AddLine(string.format("Datenabdeckung %d/100, keine Erfolgswahrscheinlichkeit | %s", result.confidence or 0, AHT.Commerce:SourceText(result.source)), 0.62, 0.62, 0.62)
+    if result.isSnipe then
+        GameTooltip:AddDoubleLine("Vorsichtiges Wiederverkaufsziel/Stk", PriceText(result.resalePrice), 1, 0.84, 0.35, 0.45, 1, 0.45)
+        GameTooltip:AddLine(string.format("Konfidenz %d/100 | %d Tage (%.1f effektiv) über %d Kalendertage", result.confidence, result.marketSamples, result.effectiveDays, result.historySpan), 0.62, 0.72, 0.95)
+        GameTooltip:AddLine(string.format("Verlaufstrend: %+.1f%%/Woche | Streuung: %.1f%% | Historische Stützung: %.0f%%", result.historyTrendPercent, result.historySpreadPercent, result.historySupport), 0.78, 0.78, 0.78)
+        GameTooltip:AddLine("Ältere Tage verlieren Gewicht; heutige Scans zählen nicht als Vergleichstag.", 0.78, 0.78, 0.78, true)
+        GameTooltip:AddLine("Keine gemessene Verkaufswahrscheinlichkeit: Nachfrage und Verkaufsdauer sind unbekannt.", 1, 0.7, 0.35, true)
+    else
+        GameTooltip:AddLine(string.format("Datenabdeckung %d/100, keine Erfolgswahrscheinlichkeit | %s", result.confidence or 0, AHT.Commerce:SourceText(result.source)), 0.62, 0.62, 0.62)
+    end
     GameTooltip:Show()
 end
 
@@ -2067,7 +2154,7 @@ function AHT.UI:RefreshStatus()
         local label
         if self.viewMode == "recipes" or self.viewMode == "transmute" then
             label = "Rezepte scannen"
-        elseif self.viewMode == "materials" then
+        elseif self.viewMode == "materials" or self.viewMode == "sniping" then
             label = "AH scannen"
         elseif self.viewMode == "watched" then
             label = "Items scannen"
@@ -2181,6 +2268,18 @@ function AHT.UI:BuildMaterialRows(watchedOnly)
             or self.marketFilter == "inventory" and "Keine Items in Taschen/Bank gefunden. Öffne die Bank, damit der Bestand aktualisiert wird."
             or "Noch keine Items erfasst. Starte 'Ganzer AH-Markt' oder einen Scan bekannter Items."
         table.insert(rows, { kind = "info", text = message })
+    end
+    return rows
+end
+
+function AHT.UI:BuildSnipingRows()
+    local rows, diag = AHT.Sniper:Build()
+    if #rows == 0 then
+        local why = diag.total == 0 and "Noch keine AH-Preise gespeichert: AH scannen."
+            or diag.fresh == 0 and string.format("%d Items gespeichert, aber keines ist jünger als das Sniping-Preisalter (%d s): AH neu scannen oder das Preisalter unter Mehr → Einstellungen erhöhen.", diag.total, tonumber(AHT.DB.settings.sniperMaxAgeSeconds) or 3600)
+            or diag.history == 0 and string.format("%d frische Items, aber keines hat Historie aus mindestens 2 abgeschlossenen Vortagen: an weiteren Tagen scannen.", diag.fresh)
+            or string.format("%d Items mit Historie geprüft, keines erreicht Mindestrabatt und Mindestgewinn.", diag.history)
+        rows[1] = { kind = "info", text = "Keine Sniping-Treffer. " .. why }
     end
     return rows
 end
@@ -2309,6 +2408,8 @@ function AHT.UI:Refresh(skipCalculator)
     local results
     if mode == "materials" then
         results = self:SortResults(self:BuildMaterialRows())
+    elseif mode == "sniping" then
+        results = self:SortResults(self:BuildSnipingRows())
     elseif mode == "watched" then
         results = self:SortResults(self:BuildMaterialRows(true))
     elseif mode == "opportunities" then

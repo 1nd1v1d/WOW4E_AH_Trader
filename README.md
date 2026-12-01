@@ -6,7 +6,30 @@
 
 Ein eigenständiger Auction-House-, Rezept- und Margenanalysator für **World of Warcraft: Forever**. Das Addon ist aus dem ursprünglichen `TWOW_AH_Trader`-Projekt abgeleitet, verwendet aber eine getrennte moderne API-Schicht für die Forever-Beta.
 
-> Status: Forever, Interface `16001`, Version `0.9.13-beta`; Zielclient `1.60.1.70755`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
+> Status: Forever, Interface `16001`, Version `0.9.16-beta`; installierter Vergleichsclient `1.60.1.70938`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
+
+## Neu in 0.9.16: schneller AH-Preisüberblick
+
+**AH scannen** lädt die Preisübersicht nach dem Prinzip des installierten Auctionator 346: nächste Browse-Seite anfordern, sobald die gemeinsame AH-Drosselung bereit ist. Die bisherigen 150 ms Pause pro Folgeseite und die automatisch angehängten Einzelabfragen für Rezepte, Beobachtungen und Kandidaten entfallen. Auch Detailabfragen erhalten keine pauschale 100-ms-Pause mehr; bei gesperrter AH bleibt der bisherige Warteabstand bestehen.
+
+Detailprüfungen starten separat über **Mehr → Kandidaten detailliert prüfen**, `/aht scan details`, **Rezepte scannen** oder **Items scannen**. Vor Käufen werden aktuelle Listings weiterhin geprüft. Preisquelle, Historie und vorhandene detaillierte Verteilungen bleiben erhalten. Nachgelieferte Browse-Seiten zählen jetzt zum 100-Seiten-Limit; fehlende Antworten enden nach 30 Sekunden mit korrektem Fehler-/Teilscanstatus. [Vergleich und Prüfnachweise](WOW4E_AH_TRADER_SCANVERGLEICH_2026-11-14.md).
+
+## Neu in 0.9.15: Sniping
+
+**Sniping** oder `/aht sniping` zeigt Schnäppchen aus dem gesamten erfassten AH-Markt mit Rabatt, vorsichtigem Wiederverkaufsziel, Potenzial nach AH-Gebühr und Konfidenz. Eigene abgeschlossene Beobachtungstage werden zeitlich gewichtet (standardmäßig sieben Tage Halbwertszeit); jüngste Preisrückgänge, Schwankungen und alte Daten senken Zielpreis beziehungsweise Konfidenz. Viele Scans an einem Tag erhöhen die Zahl unabhängiger Vergleichstage nicht.
+
+Standard: mindestens 20 % Rabatt, zwei historische Beobachtungstage und höchstens eine Stunde alte Angebote. Suche, Rabatt-/Konfidenzfilter und Sortierung werden pro Ansicht gespeichert. **AH scannen** erfasst alle sichtbaren Items; Kandidaten können separat bevorzugt detailliert geprüft werden. Käufe verwenden den vorhandenen Ablauf mit Live-Preisprüfung und Spielerbestätigung. Konfidenz bewertet die Preisgrundlage, keine gemessene Verkaufswahrscheinlichkeit: echte Verkäufe, Nachfrage und Verkaufsdauer sind unbekannt. Kautionsrisiken bleiben separat sichtbar. [Bedienung und Bewertungsmodell](WOW4E_AH_Trader/SNIPING.md).
+
+## Neu in 0.9.14: Kaution und Verkaufsrisiko
+
+Der Gewinn bei erfolgreichem Verkauf enthält nur den konfigurierten Verkaufsabzug (standardmäßig 5 %) und die Einkaufs-/Herstellungskosten. Die Kaution wird separat als vorab benötigtes Gold gezeigt: Bei Verkauf wird sie erstattet, bei Ablauf oder Abbruch geht sie verloren.
+
+- Die Verkaufsprüfung fragt die Kaution für jede Teilauktion mit Menge und Laufzeit direkt beim Client ab und zeigt zusätzlich die Gesamtkaution. Keine fest eingebaute Mindestkaution: Sowohl 1 Silber als auch eine spätere Änderung auf 1 Kupfer werden vom Client übernommen. Fehlende/fehlerhafte Abfragen erscheinen als **unbekannt** und verhindern den betroffenen Post.
+- Unmittelbar vor dem Posten werden Bestand, Preisminimum und Kaution erneut geprüft. Steigt die Kaution, muss die Vorschau erneut geprüft werden. Weiterhin erfordert jede Teilauktion einen eigenen Klick.
+- Verkaufsdetails und Rezept-/Chancen-Tooltips zeigen den Gewinn bei direktem Verkauf sowie nach einem/zwei verlorenen Kautionen und anschließendem Verkauf. Mengen und Laufzeiten stehen dabei; Chancen verwenden als Vergleich eine Auktion mit **einem Stück**. Ohne Kostenbasis wird ausdrücklich Nettoerlös angezeigt. Ohne Client-Kautionswert bleibt das Risiko unbekannt, insbesondere für noch nicht hergestellte Items.
+- **Mehr → Einstellungen → Verkaufsminimum: einen Fehlversuch einkalkulieren** sichert die Preisuntergrenze zusätzlich gegen eine verlorene Kaution ab (standardmäßig aus). Dies ist ein Szenario, keine Absatzprognose. Bereits tatsächlich verlorene Kautionen werden nicht automatisch erfasst; die Postinghistorie ist kein Verkaufsnachweis.
+
+Hintergrund, recherchiert am 10.11.2026: [beobachtete Mindestkaution von 1 Silber](https://www.wowhead.com/news/minimum-deposit-of-1-silver-required-to-list-items-at-auction-house-in-wow-383774), [angekündigte Senkung auf 1 Kupfer](https://www.wowhead.com/forever/news/minimum-deposit-on-ah-being-reduced-to-1-copper-soon-in-wow-forever-383786). Die aktuelle Client-Abfrage bestimmt den verwendeten Betrag.
 
 ## Neu in 0.9.13: Addon vollständig zurücksetzen
 
@@ -26,7 +49,7 @@ Gelöscht werden alle Markt-/Beta-Pools, Preise, Verläufe, Scanstände, **Beruf
 - Vor jeder nächsten Zutat werden Ergebnis und Materialpreise erneut abgefragt. Mindestmarge, Mindestgewinn, Budget und verfügbares Gold werden auch unmittelbar vor dem geschützten Kauf geprüft.
 - Verkaufsarbeitsplatz mit Taschenliste, aktueller Konkurrenz, Historie, Preisminimum, Nettoerlös und Kaution. Gold-/Silber-/Kupfer-Eingabe; Forever-Dauern **2/8/24 Stunden**, intern API-Werte **1/2/3**. Nicht teilbare Stapel werden als ausdrücklich getrennte Posts gezeigt.
 - Kaufchancen verwenden korrekte Prozentgrenzen und positiven Nettoüberschuss; NPC-Liquidation ist getrennt von spekulativem AH-Wiederverkauf. Datenabdeckung ist keine Erfolgswahrscheinlichkeit; Angebotsmenge ist keine Nachfrage.
-- Marktübersichten überschreiben keine detaillierten Verteilungen. Preisquelle und Verteilungsalter bleiben erhalten; unbekannte Listingzahlen werden als `?` angezeigt. Beobachtete Items, Rezeptzutaten und Kandidaten werden nach einem erfolgreichen Übersichtsscan detailliert geprüft.
+- Marktübersichten überschreiben keine detaillierten Verteilungen. Preisquelle und Verteilungsalter bleiben erhalten; unbekannte Listingzahlen werden als `?` angezeigt. Beobachtete Items, Rezeptzutaten und Kandidaten können separat detailliert geprüft werden.
 - Begrenzter Pool sichtbarer Tabellenzeilen, gebündelte Suchupdates, sortierbare Spalten und **Rechtsklick auf jede Überschrift zum Filtern**. Suche, Sortierung, Filter, optionale Marktspalten und Position werden je Ansicht gespeichert.
 - Native WoW-Reiter, Itemicons, Seltenheitsfarben und Münzanzeigen. Schwarze, deckende, verschiebbare Arbeitsfenster; Escape schließt das oberste AHT-Fenster. Der Rezeptplan bleibt unabhängig vom AH-Fenster.
 - Benannte Einkaufs-/Beobachtungslisten, gemeinsame offene Zutaten mehrerer Aufträge, letzte Suchen, 7-/30-Tage-Preisbalken und kleine Einstellungen unter **Mehr**.
@@ -58,7 +81,7 @@ Geschützte Käufe benötigen sichtbare Spieleraktionen. AHT bereitet die nächs
 - Runenstoff-/Ruf-Funktion für Hauptstadtfraktionen bis Ehrfürchtig
 - Transmutationsanalyse
 - Runtime-Diagnose über `/aht debug`
-- vier Hauptansichten `Herstellen`, `Markt`, `Chancen` und `Aufträge`, plus Berufsauswahl und Transmute-Filter
+- Hauptansichten `Herstellen`, `Markt`, `Beobachten` und `Sniping`, plus Berufsauswahl, Transmute-Filter und Chancenfilter im Markt
 - Marktansicht über alle erfassten AH-Items, mit Filtern für beobachtete Items und Taschen-/Bankbestand
 - Scan-Auswahl für bekannte Items, den vollständigen AH-Markt oder ein ausgewähltes Item; Fortschritt und Teilscans werden angezeigt
 - klickbare Spaltenüberschriften und Detailbereich für Preisverlauf, Bestand, Zutaten und Herstellvorschläge

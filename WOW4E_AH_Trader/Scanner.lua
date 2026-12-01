@@ -166,7 +166,7 @@ function AHT.Scanner:StartMarketDiscovery()
         Notify("Zuerst laufende Preisprüfungen oder Einkäufe abschließen.")
         return false
     end
-    if self.running or self.marketDiscovery then
+    if self.running or self.marketDiscovery or self.replication then
         Notify("Ein AH-Scan läuft bereits.")
         return false
     end
@@ -190,7 +190,9 @@ function AHT.Scanner:StartMarketDiscovery()
         rejectedCount = 0,
         pageCount = 0,
         maxPages = 100,
-        requesting = false,
+        querySent = false,
+        awaitingResults = false,
+        lastResponseAt = GetTime(),
     }
     if not self:BeginScanRun("market", nil) then
         Notify("AH-Markt-Scan konnte nicht gestartet werden: Datenbank nicht geladen.")
@@ -199,18 +201,10 @@ function AHT.Scanner:StartMarketDiscovery()
     self.marketDiscovery = discovery
     self.mode = "market"
     AHT.State.status = "market_discovery"
-    local ok, result = pcall(C_AuctionHouse.SendBrowseQuery, BuildBrowseQuery())
-    if not ok or result == false then
-        self.marketDiscovery = nil
-        self:FinishScanRun("failed", "browse_query_failed")
-        AHT.State.status = AHT.AHOpen and "ah_open" or "ready"
-        Notify("AH-Markt-Scan konnte nicht gestartet werden.")
-        if AHT.UI then AHT.UI:RefreshStatus() end
-        return false
-    end
     Notify("AH-Markt-Scan gestartet: alle sichtbaren AH-Items werden erfasst.")
+    self:ContinueMarketDiscovery()
     if AHT.UI then AHT.UI:RefreshStatus() end
-    return true
+    return AHT.DB.scan.status ~= "failed"
 end
 
 function AHT.Scanner:FinishMarketDiscovery(status, reason)
@@ -231,7 +225,9 @@ function AHT.Scanner:FinishMarketDiscovery(status, reason)
     Notify(string.format("AH-Markt-Scan %s: %d Items, %d verworfen, %d Seiten.", stateText, discovery.itemCount or 0, discovery.rejectedCount or 0, discovery.pageCount or 0))
     if finalStatus == "completed" and AHT.DB then
         AHT.DB.lastCompletedMarketScanAt = AHT:Now()
-        self:StartCandidateDetails()
+        for key, record in pairs(AHT.DB.market or {}) do
+            record.notSeenInFullScan = not discovery.seen[key] or nil
+        end
     end
     if AHT.UI then
         AHT.UI:RefreshStatus()
@@ -241,32 +237,44 @@ end
 
 function AHT.Scanner:ContinueMarketDiscovery()
     local discovery = self.marketDiscovery
-    if not discovery or discovery.requesting then return end
-    local hasFull = true
-    if type(C_AuctionHouse.HasFullBrowseResults) == "function" then
+    if not discovery or discovery.awaitingResults then return end
+    if discovery.querySent then
+        if type(C_AuctionHouse.HasFullBrowseResults) ~= "function" then
+            self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_completeness_unavailable")
+            return
+        end
         local ok, value = pcall(C_AuctionHouse.HasFullBrowseResults)
-        if ok then hasFull = value == true end
-    end
-    if hasFull then
-        self:FinishMarketDiscovery()
-        return
-    end
-    if type(C_AuctionHouse.RequestMoreBrowseResults) ~= "function" then
-        self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_pagination_unavailable")
-        return
-    end
-
-    discovery.requesting = true
-    local function Request()
-        if self.marketDiscovery ~= discovery then return end
-        discovery.requesting = false
-        local ok, err = pcall(C_AuctionHouse.RequestMoreBrowseResults)
         if not ok then
-            Notify("Weitere AH-Ergebnisse konnten nicht geladen werden: " .. tostring(err))
-            self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", tostring(err))
+            self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_completeness_unavailable")
+            return
+        end
+        if value == true then self:FinishMarketDiscovery(); return end
+        if discovery.pageCount >= discovery.maxPages then
+            self:FinishMarketDiscovery("partial", "browse_page_limit")
+            return
+        end
+        if type(C_AuctionHouse.RequestMoreBrowseResults) ~= "function" then
+            self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_pagination_unavailable")
+            return
         end
     end
-    if C_Timer and C_Timer.After then C_Timer.After(0.15, Request) else Request() end
+    -- Like Auctionator's incremental scan, request the next batch as soon as
+    -- the shared AH throttle is ready, without a fixed delay on every page.
+    if not AHT.AH:IsReady() then return end
+    local firstQuery = not discovery.querySent
+    discovery.querySent = true
+    discovery.awaitingResults = true
+    discovery.lastResponseAt = GetTime()
+    local ok, accepted
+    if firstQuery then
+        ok, accepted = pcall(C_AuctionHouse.SendBrowseQuery, BuildBrowseQuery())
+    else
+        ok, accepted = pcall(C_AuctionHouse.RequestMoreBrowseResults)
+    end
+    if not ok or accepted == false then
+        self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed",
+            firstQuery and "browse_query_failed" or "browse_pagination_failed")
+    end
 end
 
 function AHT.Scanner:ProcessMarketBrowseResults(results, countPage)
@@ -316,17 +324,24 @@ function AHT.Scanner:ProcessMarketBrowseResults(results, countPage)
         end
     end
     if AHT.UI then AHT.UI:RefreshStatus() end
-    if discovery.pageCount >= discovery.maxPages then
-        Notify("AH-Markt-Scan nach 100 Browse-Seiten beendet.")
-        self:FinishMarketDiscovery("partial", "browse_page_limit")
-        return
-    end
     self:ContinueMarketDiscovery()
 end
 
 function AHT.Scanner:OnEvent(eventName, payload)
-    if not self.marketDiscovery then return end
+    local discovery = self.marketDiscovery
+    if not discovery then return end
+    if eventName == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+        self:ContinueMarketDiscovery()
+        return
+    elseif discovery.awaitingResults and (eventName == "AUCTION_HOUSE_BROWSE_FAILURE" or
+            eventName == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED") then
+        self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_request_failed")
+        return
+    end
+    if not discovery.querySent or not discovery.awaitingResults then return end
     if eventName == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+        discovery.awaitingResults = false
+        discovery.lastResponseAt = GetTime()
         local ok, results = pcall(C_AuctionHouse.GetBrowseResults)
         if ok then
             self:ProcessMarketBrowseResults(results, true)
@@ -335,7 +350,9 @@ function AHT.Scanner:OnEvent(eventName, payload)
             self:FinishMarketDiscovery(state, "browse_results_unavailable")
         end
     elseif eventName == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-        self:ProcessMarketBrowseResults(payload or {}, false)
+        discovery.awaitingResults = false
+        discovery.lastResponseAt = GetTime()
+        self:ProcessMarketBrowseResults(payload or {}, true)
     end
 end
 
@@ -447,10 +464,12 @@ end
 function AHT.Scanner:StartCandidateDetails()
     if not AHT.AHOpen then return end
     local targets, seen = {}, {}
+    local limit = math.max(1, tonumber(AHT.DB.settings.detailedCandidateLimit) or 50)
+    local snipes = AHT.Sniper and AHT.Sniper:Build() or {}
+    for i = 1, math.min(limit, #snipes) do AddTarget(targets, seen, snipes[i]) end
     for _, material in pairs(AHT.DB.materials) do AddTarget(targets, seen, material) end
     for _, target in ipairs(AHT.Recipes:Targets()) do AddTarget(targets, seen, target) end
     local candidates = AHT.Opportunities:Build()
-    local limit = math.max(1, tonumber(AHT.DB.settings.detailedCandidateLimit) or 50)
     for i = 1, math.min(limit, #candidates) do AddTarget(targets, seen, candidates[i]) end
     if #targets > 0 then self:Start(targets, "candidate_details") end
 end
@@ -517,8 +536,7 @@ function AHT.Scanner:ProcessReplication()
         self:FinishScanRun(status)
         if status == "completed" then AHT.DB.lastCompletedMarketScanAt = AHT:Now() end
         AHT.Store:Save()
-        Notify("Replikat-Daten übernommen. Varianten und Kaufbarkeit werden anschließend detailliert geprüft.")
-        self:StartCandidateDetails()
+        Notify("Replikat-Daten übernommen. Detailprüfungen können separat gestartet werden.")
         if AHT.UI then AHT.UI:Refresh() end
     end
     Batch()
@@ -531,6 +549,14 @@ function AHT.Scanner:OnEvent(eventName, payload)
 end
 
 function AHT.Scanner:OnUpdate()
+    local discovery = self.marketDiscovery
+    if discovery then
+        if GetTime() - discovery.lastResponseAt >= 30 then
+            self:FinishMarketDiscovery(discovery.itemCount > 0 and "partial" or "failed", "browse_timeout")
+        elseif not discovery.awaitingResults then
+            self:ContinueMarketDiscovery()
+        end
+    end
     if self.replication and not self.replication.total and GetTime() - self.replication.startedAt > 30 then
         self.replication = nil; self:FinishScanRun("failed", "replicate_timeout")
         Notify("Replikat nicht bestätigt. AH-Übersicht als Fallback (maximal 100 Seiten).")
