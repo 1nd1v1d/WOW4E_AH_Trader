@@ -2,7 +2,7 @@ WOW4E_AHT = WOW4E_AHT or {}
 local AHT = WOW4E_AHT
 
 AHT.ADDON_NAME = "WOW4E_AH_Trader"
-AHT.VERSION = "0.9.16-beta"
+AHT.VERSION = "0.9.17-beta"
 AHT.AHOpen = false
 AHT.Initialized = false
 AHT.State = {
@@ -165,6 +165,7 @@ function AHT:Initialize()
     if self.UI and self.UI.HideDatabaseRecovery then self.UI:HideDatabaseRecovery() end
     if self.Reputation then self.Reputation:Initialize() end
     if self.Mats then self.Mats:HookModifiedClick() end
+    if self.Commerce and self.Commerce.RegisterAuctionator then self.Commerce:RegisterAuctionator() end
 
     self.Initialized = true
     self.State.status = "ready"

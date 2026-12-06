@@ -1,6 +1,7 @@
 local AHT = WOW4E_AHT
 
--- Optional public API only. Foreign caches never become AHT scan observations.
+-- Optional public API only. The fallback price never becomes a history sample;
+-- prices Auctionator scans while AHT runs are imported for AHT-relevant items.
 AHT.Commerce = {}
 
 local STATIC_VENDOR_ITEMS_BY_ID = {
@@ -146,6 +147,49 @@ function AHT.Commerce:ExternalPrice(itemID)
     if age > (AHT.DB.settings.maxPriceAgeSeconds or 86400) then return nil end
     return { itemID = itemID, currentPrice = price, marketValue = price, updatedAt = AHT:Now() - age,
         source = "auctionator", marketSamples = 0, scanSamples = 0, priceSampleCount = 0 }
+end
+
+local function AuctionatorAPI()
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if api and api.RegisterForDBUpdate and api.GetAuctionPriceByItemID and api.GetAuctionAgeByItemID then return api end
+end
+
+-- Records Auctionator prices for AHT scan targets. Only prices seen today that
+-- changed since the last look, or that AHT has not observed itself today, are
+-- imported, so older Auctionator data never overwrites a newer AHT scan.
+function AHT.Commerce:ImportAuctionatorPrices(baselineOnly)
+    local api = AuctionatorAPI()
+    if not api or not AHT.Scanner or not AHT.Store:EnsureLoaded() then return 0 end
+    self.auctionatorSeen = self.auctionatorSeen or {}
+    local imported, today = 0, math.floor(AHT:Now() / 86400)
+    for _, target in ipairs(AHT.Scanner:BuildTargets()) do
+        local id = tonumber(target.itemID)
+        local ok, price = pcall(api.GetAuctionPriceByItemID, AHT.ADDON_NAME, id)
+        local ageOK, days = pcall(api.GetAuctionAgeByItemID, AHT.ADDON_NAME, id)
+        price = ok and tonumber(price)
+        if price and price > 0 and ageOK and days == 0 then
+            local previous = self.auctionatorSeen[id]
+            self.auctionatorSeen[id] = price
+            local record = AHT.Store:Get(target.itemID, target.itemKey)
+            local seenToday = record and math.floor((tonumber(record.updatedAt) or 0) / 86400) == today
+            if not baselineOnly and (previous ~= price or not seenToday) then
+                AHT.Store:RecordMarket(target, { source = "auctionator", minPrice = price, kind = target.kind })
+                imported = imported + 1
+            end
+        end
+    end
+    if imported > 0 and AHT.UI and AHT.UI.Refresh then AHT.UI:Refresh() end
+    return imported
+end
+
+function AHT.Commerce:RegisterAuctionator()
+    local api = AuctionatorAPI()
+    if not api or self.auctionatorRegistered then return false end
+    if not pcall(api.RegisterForDBUpdate, AHT.ADDON_NAME, function() self:ImportAuctionatorPrices() end) then return false end
+    self.auctionatorRegistered = true
+    -- Prices already in Auctionator's cache at login are only the baseline.
+    self:ImportAuctionatorPrices(true)
+    return true
 end
 
 function AHT.Commerce:AggregateShopping()

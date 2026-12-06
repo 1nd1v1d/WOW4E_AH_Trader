@@ -203,6 +203,17 @@ test("optional Auctionator price is aged and never added to history", function()
     AHT.DB.settings.useAuctionator = true; equal(AHT.Store:GetMarketSnapshot(999).source, "auctionator"); equal(AHT.Store:GetPrice(999), 123)
     equal(AHT.Store:GetByItemID(999), nil); AHT.DB.settings.useAuctionator = false; equal(AHT.Store:GetMarketSnapshot(999), nil)
 end)
+test("Auctionator scans of AHT targets are recorded once per new price", function()
+    local prices, callback = { [777] = 50 }, nil
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return prices[id] end, GetAuctionAgeByItemID = function() return 0 end,
+        RegisterForDBUpdate = function(_, fn) callback = fn end } } }
+    AHT.Store:AddMaterial(777, "Mat"); AHT.Commerce.auctionatorRegistered = nil; AHT.Commerce.auctionatorSeen = nil
+    assert(AHT.Commerce:RegisterAuctionator()); equal(AHT.Store:Get(777), nil)
+    callback(); equal(AHT.Store:Get(777).source, "auctionator"); equal(AHT.Store:GetPrice(777), 50)
+    callback(); equal(#AHT.DB.history[AHT.Store:MarketKey(777)], 1)
+    prices[777] = 40; callback(); equal(AHT.Store:GetPrice(777), 40); equal(#AHT.DB.history[AHT.Store:MarketKey(777)], 2)
+    equal(AHT.Store:Get(999), nil); Auctionator = nil
+end)
 test("virtualized 10000-result list and column filters", function()
     AHT.UI:SetView("materials")
     local results = {}

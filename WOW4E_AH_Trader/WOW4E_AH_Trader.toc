@@ -2,8 +2,9 @@
 ## Title: WoW4E AH Trader
 ## Notes: Auktionshaus-, Rezept- und Margenanalyse für WoW Forever
 ## Author: TWOW_AHT
-## Version: 0.9.16-beta
+## Version: 0.9.17-beta
 ## IconTexture: Interface\AddOns\WOW4E_AH_Trader\Assets\WOW4E_AH_Trader-logo
+## OptionalDeps: Auctionator
 ## SavedVariables: WOW4E_AHT_DB
 
 Core.lua

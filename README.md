@@ -6,7 +6,7 @@
 
 Ein eigenständiger Auction-House-, Rezept- und Margenanalysator für **World of Warcraft: Forever**. Das Addon ist aus dem ursprünglichen `TWOW_AH_Trader`-Projekt abgeleitet, verwendet aber eine getrennte moderne API-Schicht für die Forever-Beta.
 
-> Status: Forever, Interface `16001`, Version `0.9.16-beta`; installierter Vergleichsclient `1.60.1.70938`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
+> Status: Forever, Interface `16001`, Version `0.9.17-beta`; installierter Vergleichsclient `1.60.1.70938`. Lua-5.1-Verhaltenstests bestehen; echte Client-Käufe, Darstellung und vollständiger Spielneustart bleiben separat abzunehmen.
 
 ## Neu in 0.9.16: schneller AH-Preisüberblick
 
@@ -54,7 +54,7 @@ Gelöscht werden alle Markt-/Beta-Pools, Preise, Verläufe, Scanstände, **Beruf
 - Native WoW-Reiter, Itemicons, Seltenheitsfarben und Münzanzeigen. Schwarze, deckende, verschiebbare Arbeitsfenster; Escape schließt das oberste AHT-Fenster. Der Rezeptplan bleibt unabhängig vom AH-Fenster.
 - Benannte Einkaufs-/Beobachtungslisten, gemeinsame offene Zutaten mehrerer Aufträge, letzte Suchen, 7-/30-Tage-Preisbalken und kleine Einstellungen unter **Mehr**.
 - Schema-5-Migration ohne Löschen vorhandener Preise/Rezepte. Markt und Historie werden nach dem vom Client gemeldeten verbundenen Realm-Set getrennt; wechselnde numerische Regionswerte ändern den Pool nicht. Altbestände behalten den Hinweis „Herkunft unbekannt“; das tatsächliche Forever-Marktpoolverhalten muss im Client geprüft werden.
-- Optionaler Auctionator-API-v1-Fallback mit Quelle/Alter und Einkaufslistenexport. Fremde Cachepreise erzeugen **keine** neuen AHT-Historienproben. Standalone-Betrieb bleibt möglich.
+- Optionaler Auctionator-API-v1-Fallback mit Quelle/Alter und Einkaufslistenexport. Der Fallback-Cachepreis erzeugt **keine** AHT-Historienproben. Ist Auctionator installiert, übernimmt AHT jedoch nach jedem Auctionator-Scan bzw. -Suchlauf die heute gesehenen Preise aller AHT-relevanten Items (Scanziele: Rezepte, Beobachtungsliste, Ruf, Bestand) als Quelle „Auctionator-Cache“ in Marktdaten und Verlauf, sofern sich der Preis geändert hat oder AHT das Item heute noch nicht selbst gescannt hat. Standalone-Betrieb bleibt möglich.
 
 Geschützte Käufe benötigen sichtbare Spieleraktionen. AHT bereitet die nächsten Schritte automatisch vor, umgeht aber keine WoW-Bestätigungen. Parallelkäufe oder parallele Vollscans in Auctionator und AHT vermeiden. Der manuell auswählbare **Replikat-Scan ist experimentell** und fällt bei Ablehnung/Timeout auf die AH-Übersicht mit maximal 100 Seiten zurück.
 
